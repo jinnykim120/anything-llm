@@ -1,0 +1,496 @@
+// [분석보고서 tool] 대화로 이어 가며 고치는 보고서 엔진.
+//
+// 매번 처음부터 다시 쓰지 않는다. 한 번의 대화(턴)는 이렇게 흐른다:
+//   1) 계획   — 지금까지의 대화 + 현재 보고서 목차 + 새 요청을 보고, 무엇을 더 조사하고
+//               어느 절을 새로 쓰거나(add) 고치거나(rewrite) 뺄지(remove) 정한다.
+//   2) 조사   — 계획이 요청한 검색어로만 외부 뉴스·사내 자료를 찾는다 (이미 모은 근거는 재사용).
+//   3) 작성   — 바뀌는 절만 다시 쓴다. 나머지 절은 글자 그대로 둔다.
+//   4) 요약   — 절이 충분히 쌓였고 내용이 바뀌었으면 맨 앞 비교표를 갱신한다.
+// 보고서는 markdown 한 덩어리로 주고받는다(서버는 상태를 갖지 않는다) — 화면에서 손으로 고친
+// 내용도 그 markdown 에 담겨 오므로, 다음 턴이 그 위에서 이어진다.
+const { collectNews } = require("./research");
+const { collectInternal } = require("./internal");
+const { SECTIONS, SYSTEM_PROMPT, scrubInternalIds } = require("./index");
+
+const BANNER = "내부 분석 자료 · 법무 검토 전 · 외부 공유 금지";
+const SUMMARY_HEADING = "요약";
+const MIN_SECTIONS_FOR_SUMMARY = 3;
+const MAX_HISTORY_TURNS = 14;
+const EVIDENCE_NEWS_MAX = 14;
+const EVIDENCE_INTERNAL_MAX = 24;
+
+// ------------------------------------------------------------------ markdown ↔ 절
+/** "# 제목 / > 배너 / ## 절…" 형태의 markdown 을 제목과 절 목록으로 나눈다. */
+function parseReport(markdown = "") {
+  const lines = String(markdown || "").split(/\r?\n/);
+  let title = "";
+  const sections = [];
+  let cur = null;
+  for (const line of lines) {
+    const h1 = line.match(/^#\s+(.+)$/);
+    const h2 = line.match(/^##\s+(.+)$/);
+    if (h1 && !title && !cur) {
+      title = h1[1].trim();
+    } else if (h2) {
+      cur = { heading: h2[1].trim(), body: [] };
+      sections.push(cur);
+    } else if (cur) {
+      cur.body.push(line);
+    }
+  }
+  return {
+    title,
+    sections: sections.map((s) => ({
+      heading: s.heading,
+      body: s.body.join("\n").trim(),
+    })),
+  };
+}
+
+function composeReport({ title, asOf, sections }) {
+  return [
+    `# ${title}`,
+    "",
+    `> ${BANNER} · 기준 날짜 ${asOf}`,
+    "",
+    ...sections.flatMap((s) => [`## ${s.heading}`, s.body, ""]),
+  ].join("\n");
+}
+
+const norm = (s) =>
+  String(s || "")
+    .replace(/^\d+\.\s*/, "")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+const sameHeading = (a, b) => norm(a) === norm(b);
+
+/** 절 제목 앞의 번호("1. ")를 순서대로 다시 매긴다 (요약은 번호 없이). */
+function renumber(sections) {
+  let n = 0;
+  return sections.map((s) => {
+    if (sameHeading(s.heading, SUMMARY_HEADING))
+      return { ...s, heading: SUMMARY_HEADING };
+    n += 1;
+    return { ...s, heading: `${n}. ${s.heading.replace(/^\d+\.\s*/, "")}` };
+  });
+}
+
+// ------------------------------------------------------------------ 근거 저장소
+function mergeEvidence(prev = {}, news = [], internal = []) {
+  const oldNews = Array.isArray(prev.news) ? prev.news : [];
+  const oldInternal = Array.isArray(prev.internal) ? prev.internal : [];
+  const seenN = new Set(oldNews.map((n) => n.title));
+  const seenI = new Set(oldInternal.map((p) => String(p.text).slice(0, 120)));
+  const addNews = news
+    .filter((n) => !seenN.has(n.title))
+    .map((n) => ({
+      title: n.title,
+      date: n.date,
+      source: n.source,
+      body: n.body ? n.body.slice(0, 1800) : null,
+    }));
+  const addInternal = internal
+    .filter((p) => !seenI.has(String(p.text).slice(0, 120)))
+    .map((p) => ({ text: String(p.text).slice(0, 1200) }));
+  return {
+    news: [...addNews, ...oldNews].slice(0, EVIDENCE_NEWS_MAX),
+    internal: [...addInternal, ...oldInternal].slice(0, EVIDENCE_INTERNAL_MAX),
+  };
+}
+
+function newsText(evidence) {
+  const list = evidence.news || [];
+  if (!list.length) return "(외부 뉴스 근거 없음 — 외부 사실은 '미확인')";
+  return list
+    .map((n, i) => {
+      const head = `[외부 ${i + 1}] ${n.date || "날짜 미상"} · ${n.source || "매체 미상"} · ${n.title}`;
+      return n.body
+        ? `${head}\n${n.body}`
+        : `${head}\n(원문을 읽지 못함 — 제목 수준의 정보만 사용)`;
+    })
+    .join("\n\n");
+}
+
+function internalText(evidence) {
+  const list = evidence.internal || [];
+  if (!list.length)
+    return "(사내 아카이브에서 관련 대목을 찾지 못함 — 사내 수치는 '미확인')";
+  return list.map((p, i) => `[사내 ${i + 1}]\n${p.text}`).join("\n\n");
+}
+
+function evidenceFor(kind, evidence) {
+  if (kind === "none") return "";
+  if (kind === "news") return newsText(evidence);
+  if (kind === "internal") return internalText(evidence);
+  return `${newsText(evidence)}\n\n${internalText(evidence)}`;
+}
+
+// ------------------------------------------------------------------ LLM 호출
+function extractJson(text = "") {
+  const t = String(text);
+  const fenced = t.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const src = fenced ? fenced[1] : t;
+  const start = src.indexOf("{");
+  const end = src.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(src.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+async function complete(LLMConnector, system, user, temperature = 0.2) {
+  const { textResponse } = await LLMConnector.getChatCompletion(
+    [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    { temperature }
+  );
+  const text = String(textResponse || "").trim();
+  if (!text) throw new Error("LLM 응답이 비어 있습니다.");
+  return text;
+}
+
+function historyText(history = []) {
+  const turns = (Array.isArray(history) ? history : [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && m.text)
+    .slice(-MAX_HISTORY_TURNS);
+  if (!turns.length) return "(이전 대화 없음)";
+  return turns
+    .map(
+      (m) =>
+        `${m.role === "user" ? "사용자" : "분석가"}: ${String(m.text).slice(0, 700)}`
+    )
+    .join("\n");
+}
+
+function outlineText(sections) {
+  if (!sections.length) return "(아직 보고서가 없음)";
+  return sections
+    .map((s) => `- ${s.heading} — ${s.body.replace(/\s+/g, " ").slice(0, 160)}`)
+    .join("\n");
+}
+
+const PLAN_SYSTEM = [
+  "당신은 사내 의사결정 보고서를 대화로 함께 만들어 가는 분석가입니다.",
+  "사용자의 새 요청과 지금까지의 대화·현재 보고서 목차를 보고 이번 턴에 할 일을 JSON 하나로만 답하세요(설명 문장 금지).",
+  "",
+  "{",
+  '  "reply": "사용자에게 보여 줄 한두 문장 (무엇을 어떻게 반영했는지, 근거가 부족하면 그 사실)",',
+  '  "title": "보고서 제목 (처음 만들 때만, 기존 제목이 있으면 생략)",',
+  '  "research": { "news": ["새로 찾을 뉴스 검색어"], "internal": ["새로 찾을 사내 검색어"] },',
+  '  "edits": [',
+  '    { "heading": "절 제목(번호 없이)", "action": "add | rewrite | remove", "after": "add 일 때 그 뒤에 넣을 절 제목(생략하면 맨 뒤)",',
+  '      "instruction": "그 절에 무엇을 어떻게 쓸지 구체적으로", "evidence": "news | internal | both | none" }',
+  "  ],",
+  '  "updateSummary": true',
+  "}",
+  "",
+  "규칙:",
+  "- 요청과 관련된 절만 고르세요. 이미 충분한 절은 건드리지 않습니다. 질문만 한 경우에는 edits 를 비우고 reply 로 답하세요.",
+  "- 처음 요청이면 요청이 다루는 범위의 절만 만드세요. 예: 상황을 묻는 질문이면 '이슈 배경'부터. 의사결정 보고서의 전체 틀(배경·법령·사내 연계·리스크·선택지·검토 체크)은 사용자가 요구하는 만큼 점차 채웁니다.",
+  "- '1안/2안' 처럼 대안을 요청하면 해당 절의 instruction 에 안별로 나누어(소제목 '1안', '2안') 같은 기준(비용·리스크·난이도)으로 비교해 쓰라고 지정하세요.",
+  "- 새 사실이 필요하면 research 에 검색어를 넣으세요. 이미 모은 근거로 충분하면 research 는 비웁니다.",
+  "- 수치가 바뀌는 수정이면 '검토 체크'가 있을 때 그 절도 rewrite 에 포함하세요.",
+  "- 사용자가 범위를 정하면(예: '대응 방안은 빼 줘') 그 범위를 넘지 마세요.",
+].join("\n");
+
+// ------------------------------------------------------------------ 절 쓰기
+function guidanceFor(heading) {
+  const key = Object.keys(SECTIONS).find((k) =>
+    sameHeading(SECTIONS[k].heading, heading)
+  );
+  return key ? SECTIONS[key].instruction : "";
+}
+
+async function writeSection({
+  LLMConnector,
+  topic,
+  asOf,
+  edit,
+  existing,
+  sections,
+  history,
+  evidence,
+}) {
+  const guide = guidanceFor(edit.heading);
+  const user = [
+    `[이슈] ${topic}`,
+    `[기준 날짜] ${asOf}`,
+    "",
+    `[대화]\n${historyText(history)}`,
+    "",
+    `[작성할 절] ${edit.heading}`,
+    `[이번 요청에서 이 절에 요구된 것]\n${edit.instruction || "(요청 내용에 맞게 작성)"}`,
+    guide ? `[이 절의 기본 작성 원칙]\n${guide}` : "",
+    existing
+      ? `[이 절의 현재 내용 — 요구된 부분만 바꾸고, 바뀌지 않는 사실·숫자는 그대로 유지]\n${existing}`
+      : "",
+    sections.length
+      ? `[다른 절의 현재 내용 — 숫자·표현 일관성 확인용]\n${sections
+          .filter((s) => !sameHeading(s.heading, edit.heading))
+          .map((s) => `## ${s.heading}\n${s.body.slice(0, 900)}`)
+          .join("\n\n")}`
+      : "",
+    evidenceFor(edit.evidence || "both", evidence)
+      ? `[근거 자료]\n${evidenceFor(edit.evidence || "both", evidence)}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const text = await complete(LLMConnector, SYSTEM_PROMPT, user);
+  return scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, "")).trim();
+}
+
+const SUMMARY_INSTRUCTION = [
+  "맨 앞에 붙을 요약을 씁니다. 아래 형식의 두 열 비교표 하나만 쓰세요:",
+  "| 구분 | 실행 시 | 미실행 시 |",
+  "빈칸을 두지 말고, 금액을 모르면 '미확인'이라고 쓰세요.",
+  "행은 비용·리스크·시간·사내 영향 등 4~6개로 하고, 아래 본문에서 확인된 숫자만 쓰세요.",
+  "표 아래에 판단 요지 2~3문장만 덧붙이세요.",
+].join("\n");
+
+async function writeSummary({ LLMConnector, topic, asOf, sections }) {
+  const body = sections
+    .filter((s) => !sameHeading(s.heading, SUMMARY_HEADING))
+    .map((s) => `## ${s.heading}\n${s.body.slice(0, 1500)}`)
+    .join("\n\n");
+  const user = [
+    `[이슈] ${topic}`,
+    `[기준 날짜] ${asOf}`,
+    "",
+    "[작성할 절] 요약",
+    SUMMARY_INSTRUCTION,
+    "",
+    `[보고서 본문]\n${body}`,
+  ].join("\n");
+  const text = await complete(LLMConnector, SYSTEM_PROMPT, user);
+  return scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, "")).trim();
+}
+
+// ------------------------------------------------------------------ 한 턴
+/**
+ * @param {object} p
+ * @param {string} p.message        사용자의 새 요청
+ * @param {Array<{role:string,text:string}>} p.history  이전 대화
+ * @param {string} p.markdown       현재 보고서 (없으면 새로 시작)
+ * @param {{news:Array, internal:Array}} p.evidence  지금까지 모은 근거
+ * @returns {AsyncGenerator<object>} progress / done 이벤트
+ */
+async function* runChatTurn({
+  workspace,
+  LLMConnector,
+  message,
+  history = [],
+  markdown = "",
+  evidence = {},
+  asOf,
+}) {
+  const request = String(message || "").trim();
+  if (!request) throw new Error("요청 내용을 입력해 주세요.");
+
+  const current = parseReport(markdown);
+  let sections = current.sections;
+
+  yield {
+    type: "progress",
+    step: "plan",
+    message: "요청을 분석하고 고칠 부분을 정하는 중…",
+  };
+  const planText = await complete(
+    LLMConnector,
+    PLAN_SYSTEM,
+    [
+      `[기준 날짜] ${asOf}`,
+      `[현재 제목] ${current.title || "(없음)"}`,
+      `[현재 보고서 목차와 앞부분]\n${outlineText(sections)}`,
+      `[이미 모아 둔 근거] 외부 기사 ${(evidence.news || []).length}건: ${
+        (evidence.news || [])
+          .map((n) => n.title)
+          .slice(0, 10)
+          .join(" / ") || "없음"
+      } · 사내 대목 ${(evidence.internal || []).length}건`,
+      `[지금까지의 대화]\n${historyText(history)}`,
+      `[새 요청]\n${request}`,
+    ].join("\n\n"),
+    0.1
+  );
+  const plan = extractJson(planText) || {};
+  const edits = (Array.isArray(plan.edits) ? plan.edits : [])
+    .filter((e) => e && String(e.heading || "").trim())
+    .map((e) => ({
+      heading: String(e.heading)
+        .replace(/^\d+\.\s*/, "")
+        .trim(),
+      action: ["add", "rewrite", "remove"].includes(e.action)
+        ? e.action
+        : "rewrite",
+      after: e.after
+        ? String(e.after)
+            .replace(/^\d+\.\s*/, "")
+            .trim()
+        : "",
+      instruction: String(e.instruction || "").trim(),
+      evidence: ["news", "internal", "both", "none"].includes(e.evidence)
+        ? e.evidence
+        : "both",
+    }));
+  const rawTitle = String(plan.title || "").trim();
+  const topic = (current.title || rawTitle || request)
+    .replace(/\s*(분석\s*)?보고서$/, "")
+    .trim();
+  const title =
+    current.title ||
+    (/보고서$/.test(rawTitle) ? rawTitle : `${topic} 분석 보고서`);
+
+  // 계획이 비어 있으면(질문에 답만 하는 턴) 보고서는 그대로 둔다.
+  const wantsNews = (plan.research?.news || [])
+    .map(String)
+    .filter(Boolean)
+    .slice(0, 4);
+  const wantsInternal = (plan.research?.internal || [])
+    .map(String)
+    .filter(Boolean)
+    .slice(0, 4);
+  if (!edits.length) {
+    yield {
+      type: "done",
+      unchanged: true,
+      reply: String(
+        plan.reply || "보고서에는 변경할 부분이 없었습니다."
+      ).trim(),
+      markdown: markdown || "",
+      title,
+      evidence,
+      changed: [],
+    };
+    return;
+  }
+
+  let nextEvidence = evidence;
+  let newsFound = 0;
+  let newsRead = 0;
+  if (wantsNews.length) {
+    yield {
+      type: "progress",
+      step: "news",
+      message: `외부 뉴스 검색: ${wantsNews.join(" · ")}`,
+    };
+    const news = await collectNews(wantsNews, { maxItems: 8, readCount: 5 });
+    newsFound = news.length;
+    newsRead = news.filter((n) => n.body).length;
+    nextEvidence = mergeEvidence(nextEvidence, news, []);
+    yield {
+      type: "progress",
+      step: "news_done",
+      message: `뉴스 ${newsFound}건 찾음, 원문 ${newsRead}건 읽음`,
+    };
+  }
+  if (wantsInternal.length) {
+    yield {
+      type: "progress",
+      step: "internal",
+      message: `사내 일반 자료 검색: ${wantsInternal.join(" · ")}`,
+    };
+    const internal = await collectInternal({
+      workspace,
+      LLMConnector,
+      queries: wantsInternal,
+    });
+    nextEvidence = mergeEvidence(nextEvidence, [], internal.passages);
+    yield {
+      type: "progress",
+      step: "internal_done",
+      message: `사내 대목 ${internal.passages.length}건`,
+    };
+  }
+
+  const changed = [];
+  for (const edit of edits) {
+    const idx = sections.findIndex((s) => sameHeading(s.heading, edit.heading));
+    if (edit.action === "remove") {
+      if (idx >= 0) {
+        sections = sections.filter((_, i) => i !== idx);
+        changed.push(`${edit.heading} (삭제)`);
+      }
+      continue;
+    }
+    yield {
+      type: "progress",
+      step: "write",
+      message: `‘${edit.heading}’ ${idx >= 0 ? "수정" : "작성"} 중…`,
+    };
+    const body = await writeSection({
+      LLMConnector,
+      topic,
+      asOf,
+      edit,
+      existing: idx >= 0 ? sections[idx].body : "",
+      sections,
+      history: [...history, { role: "user", text: request }],
+      evidence: nextEvidence,
+    });
+    if (idx >= 0) {
+      sections = sections.map((s, i) => (i === idx ? { ...s, body } : s));
+    } else {
+      const entry = { heading: edit.heading, body };
+      const afterIdx = edit.after
+        ? sections.findIndex((s) => sameHeading(s.heading, edit.after))
+        : -1;
+      // 새 절은 지정한 절 뒤에, 없으면 '검토 체크' 앞(있다면)·아니면 맨 뒤에 둔다.
+      const checkIdx = sections.findIndex((s) =>
+        sameHeading(s.heading, "검토 체크")
+      );
+      const at =
+        afterIdx >= 0
+          ? afterIdx + 1
+          : checkIdx >= 0
+            ? checkIdx
+            : sections.length;
+      sections = [...sections.slice(0, at), entry, ...sections.slice(at)];
+    }
+    changed.push(edit.heading);
+  }
+
+  const body = sections.filter((s) => !sameHeading(s.heading, SUMMARY_HEADING));
+  if (
+    changed.length &&
+    body.length >= MIN_SECTIONS_FOR_SUMMARY &&
+    plan.updateSummary !== false
+  ) {
+    yield {
+      type: "progress",
+      step: "summary",
+      message: "요약 비교표를 갱신하는 중…",
+    };
+    const summary = await writeSummary({ LLMConnector, topic, asOf, sections });
+    const without = sections.filter(
+      (s) => !sameHeading(s.heading, SUMMARY_HEADING)
+    );
+    sections = [{ heading: SUMMARY_HEADING, body: summary }, ...without];
+  }
+
+  const finalSections = renumber(sections);
+  yield {
+    type: "done",
+    unchanged: false,
+    reply: String(
+      plan.reply || `${changed.join(", ")} 부분을 반영했습니다.`
+    ).trim(),
+    markdown: composeReport({ title, asOf, sections: finalSections }),
+    title,
+    evidence: nextEvidence,
+    changed,
+  };
+}
+
+module.exports = {
+  runChatTurn,
+  parseReport,
+  composeReport,
+  renumber,
+  mergeEvidence,
+  extractJson,
+};

@@ -454,7 +454,18 @@ function WorkspaceArchiveSidebar({ slug }) {
         )}
       </div>
 
-      <div className="mx-4 mt-3 shrink-0">
+      <div className="mx-4 mt-3 shrink-0 space-y-2">
+        <Link
+          to={paths.workspace.analysisReport(slug)}
+          className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-[13px] font-semibold transition ${
+            location.pathname === paths.workspace.analysisReport(slug)
+              ? "border-sky-300 bg-sky-50 text-sky-700 light:border-sky-300 light:bg-sky-50 light:text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+              : "border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 light:border-slate-200 light:bg-white light:text-slate-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-sky-800 dark:hover:bg-sky-950/30 dark:hover:text-sky-300"
+          }`}
+        >
+          <ChartBar size={16} weight="bold" />
+          분석보고서 tool
+        </Link>
         <Link
           to={paths.workspace.docRegen(slug)}
           className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-[13px] font-semibold transition ${

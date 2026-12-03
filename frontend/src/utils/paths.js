@@ -108,6 +108,9 @@ export default {
     docRegen: (slug) => {
       return `/workspace/${slug}/doc-regen`;
     },
+    analysisReport: (slug) => {
+      return `/workspace/${slug}/analysis-report`;
+    },
     affinity: (slug) => {
       return `/workspace/${slug}/affinity`;
     },

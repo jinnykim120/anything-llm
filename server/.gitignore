@@ -6,6 +6,7 @@ storage/assets/*
 !storage/assets/anything-llm.png
 !storage/assets/anything-llm-invert.png
 storage/documents/*
+storage/analysis-reports/*
 storage/comkey/*
 storage/tmp/*
 storage/vector-cache/*.json

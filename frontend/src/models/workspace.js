@@ -688,6 +688,135 @@ const Workspace = {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return { success: true };
   },
+  // [분석보고서 tool] 편집한 보고서 HTML 을 표·이미지·수식째 Word 로.
+  downloadHtmlAsDocx: async function ({ title, html }) {
+    const res = await fetch(`${API_BASE}/doc-export/docx-html`, {
+      method: "POST",
+      body: JSON.stringify({ title, html }),
+      headers: baseHeaders(),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        error: body?.error || "Word 변환에 실패했습니다.",
+      };
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${sanitizeFilename(title) || "분석보고서"}.docx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { success: true };
+  },
+  // [분석보고서 tool] 이슈 → 외부 조사 + 사내 연계 → 보고서 (SSE).
+  // {type: "progress"|"section"|"done"|"error", ...} 이벤트를 단계마다 받는다.
+  analysisReportStream: function (slug, { topic, asOf, keywords }, onEvent) {
+    const ctrl = new AbortController();
+    const run = fetchEventSource(
+      `${API_BASE}/workspace/${slug}/analysis-report/stream`,
+      {
+        method: "POST",
+        body: JSON.stringify({ topic, asOf, keywords }),
+        headers: baseHeaders(),
+        signal: ctrl.signal,
+        openWhenHidden: true,
+        async onopen(response) {
+          if (!response.ok)
+            throw new Error(
+              `보고서 생성 요청이 실패했습니다 (${response.status}).`
+            );
+        },
+        async onmessage(msg) {
+          const event = safeJsonParse(msg.data, null);
+          if (event) onEvent(event);
+        },
+        onerror(err) {
+          onEvent({
+            type: "error",
+            error: err.message || "연결이 끊겼습니다.",
+          });
+          ctrl.abort();
+          throw err;
+        },
+      }
+    ).catch((err) => {
+      if (err?.name !== "AbortError")
+        onEvent({ type: "error", error: err.message || "알 수 없는 오류" });
+    });
+    return { controller: ctrl, done: run };
+  },
+  // [분석보고서 tool] 대화 한 턴 (SSE) — 요청과 관련된 부분만 조사하고 해당 절만 고쳐 쓴다.
+  // 이벤트: {type: "progress"|"done"|"error", ...}. done 에는 reply·markdown·evidence·changed 가 있다.
+  analysisReportChat: function (
+    slug,
+    { message, history, markdown, evidence, asOf },
+    onEvent
+  ) {
+    const ctrl = new AbortController();
+    const run = fetchEventSource(
+      `${API_BASE}/workspace/${slug}/analysis-report/chat`,
+      {
+        method: "POST",
+        body: JSON.stringify({ message, history, markdown, evidence, asOf }),
+        headers: baseHeaders(),
+        signal: ctrl.signal,
+        openWhenHidden: true,
+        async onopen(response) {
+          if (!response.ok)
+            throw new Error(`요청이 실패했습니다 (${response.status}).`);
+        },
+        async onmessage(msg) {
+          const event = safeJsonParse(msg.data, null);
+          if (event) onEvent(event);
+        },
+        onerror(err) {
+          onEvent({
+            type: "error",
+            error: err.message || "연결이 끊겼습니다.",
+          });
+          ctrl.abort();
+          throw err;
+        },
+      }
+    ).catch((err) => {
+      if (err?.name !== "AbortError")
+        onEvent({ type: "error", error: err.message || "알 수 없는 오류" });
+    });
+    return { controller: ctrl, done: run };
+  },
+  // [분석보고서 tool] 만들어진 HTML 을 원고와 함께 비공개 보관 폴더에 둔다 (실패해도 조용히).
+  analysisReportSaveHtml: async function (slug, { draftId, html }) {
+    try {
+      await fetch(`${API_BASE}/workspace/${slug}/analysis-report/save-html`, {
+        method: "POST",
+        body: JSON.stringify({ draftId, html }),
+        headers: baseHeaders(),
+      });
+    } catch {
+      /* 보관은 부가 기능 */
+    }
+  },
+  // [분석보고서 tool] 완성된 원고를 PPT 슬라이드 구성으로.
+  analysisReportSlides: async function (slug, { markdown, title }) {
+    try {
+      const res = await fetch(
+        `${API_BASE}/workspace/${slug}/analysis-report/slides`,
+        {
+          method: "POST",
+          body: JSON.stringify({ markdown, title }),
+          headers: baseHeaders(),
+        }
+      );
+      return await res.json();
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  },
   // [auto-docu XLSX 내보내기] downloadAsDocx와 같은 방식 — markdown 속 표를
   // 실제 엑셀 셀로 변환해 받는다. 자료 추출하기의 "문서 × 필드" 표처럼
   // 수치를 그대로 엑셀에서 다시 다루고 싶을 때가 핵심 용도.
