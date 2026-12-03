@@ -25,6 +25,7 @@ const { runAnalysisReport } = require("../utils/analysisReport");
 const { runChatTurn } = require("../utils/analysisReport/chat");
 const {
   loadPinnedDocs,
+  normalizeUploadedDocs,
   pinnedNotices,
 } = require("../utils/analysisReport/pinned");
 const { generateSlideSpec } = require("./pptDraft");
@@ -108,6 +109,7 @@ function analysisReportEndpoints(app) {
           evidence = {},
           asOf = "",
           pinnedDocIds = [],
+          uploadedDocs = [],
         } = reqBody(request);
         const workspace = response.locals.workspace;
         const LLMConnector = getLLMProvider({
@@ -117,11 +119,12 @@ function analysisReportEndpoints(app) {
         const today = new Date().toISOString().slice(0, 10);
         // 사용자가 직접 지정한 내부 자료
         const pinnedResult = await loadPinnedDocs(workspace, pinnedDocIds);
-        pinnedNotices(pinnedResult).forEach((e) =>
+        const uploaded = normalizeUploadedDocs(uploadedDocs);
+        pinnedNotices(pinnedResult, uploaded).forEach((e) =>
           writeResponseChunk(response, e)
         );
         for await (const event of runChatTurn({
-          pinned: pinnedResult.docs,
+          pinned: [...pinnedResult.docs, ...uploaded],
           workspace,
           LLMConnector,
           message,

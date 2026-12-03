@@ -9,10 +9,12 @@ import {
   CircleNotch,
   ClockCounterClockwise,
   FolderOpen,
+  UploadSimple,
   X,
   WarningCircle,
 } from "@phosphor-icons/react";
 import { ArchiveDocPickerModal } from "./ExtraArchiveDocs";
+import useChatUploads, { ACCEPT_UPLOADS } from "./useChatUploads";
 
 const HINTS = [
   "결론을 더 간결하게 줄여 줘",
@@ -42,6 +44,8 @@ export default function DraftChatDock({
   // 이번 요청에서 직접 지정한 내부 자료 [{id, title}] — 서버가 다음 요청에도 이어서 쓴다.
   const [pinnedDocs, setPinnedDocs] = useState([]);
   const [showPicker, setShowPicker] = useState(false);
+  const chatUploads = useChatUploads(workspace.slug);
+  const fileInputRef = useRef(null);
   const [evidence, setEvidence] = useState({ news: [], internal: [] });
   const [versions, setVersions] = useState(() => [
     {
@@ -74,17 +78,23 @@ export default function DraftChatDock({
       .filter((m) => m.text && !m.error)
       .map((m) => ({ role: m.role, text: m.text }));
     const pinnedForSend = pinnedDocs;
+    const uploadsForSend = chatUploads.uploads;
     setInput("");
     setPinnedDocs([]);
+    chatUploads.clear();
     setRunning(true);
     setMessages((cur) => [
       ...cur,
       {
         role: "user",
         text: message,
-        pinned: pinnedForSend.length
-          ? pinnedForSend.map((d) => d.title)
-          : undefined,
+        pinned:
+          pinnedForSend.length || uploadsForSend.length
+            ? [
+                ...pinnedForSend.map((d) => d.title),
+                ...uploadsForSend.map((u) => `${u.title}(올림)`),
+              ]
+            : undefined,
       },
       { role: "assistant", text: "", steps: [], pending: true },
     ]);
@@ -95,6 +105,10 @@ export default function DraftChatDock({
         markdown, // 화면에서 손으로 고친 내용도 이 값에 이미 들어 있다
         evidence,
         pinnedDocIds: pinnedForSend.map((d) => d.id),
+        uploadedDocs: uploadsForSend.map((u) => ({
+          title: u.title,
+          text: u.text,
+        })),
       },
       (event) => {
         if (event.type === "progress")
@@ -261,6 +275,48 @@ export default function DraftChatDock({
           >
             <FolderOpen size={12} /> 내부 자료 지정
           </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={running || chatUploads.uploading}
+            title="내 컴퓨터의 파일을 바로 올려 이번 문서에만 씁니다 (아카이브에는 저장되지 않습니다)"
+            className="flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:border-blue-400 hover:text-blue-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+          >
+            {chatUploads.uploading ? (
+              <CircleNotch size={12} className="animate-spin" />
+            ) : (
+              <UploadSimple size={12} />
+            )}{" "}
+            {chatUploads.uploading ? "읽는 중…" : "자료 올리기"}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={ACCEPT_UPLOADS}
+            className="hidden"
+            onChange={(e) => {
+              chatUploads.addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          {chatUploads.uploads.map((u) => (
+            <span
+              key={u.id}
+              className="flex max-w-[240px] items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+              title="올린 파일 — 이번 문서에만 쓰입니다"
+            >
+              <UploadSimple size={10} className="shrink-0" />
+              <span className="truncate">{u.title}</span>
+              <button
+                type="button"
+                onClick={() => chatUploads.remove(u.id)}
+                aria-label={`${u.title} 올린 자료 해제`}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
           {pinnedDocs.map((d) => (
             <span
               key={d.id}

@@ -55,6 +55,7 @@ const {
 } = require("../utils/docChat/docRegenProfile");
 const {
   loadPinnedDocs,
+  normalizeUploadedDocs,
   pinnedNotices,
 } = require("../utils/analysisReport/pinned");
 const { assembleMarkdown } = require("../utils/docRegen");
@@ -191,6 +192,7 @@ function docRegenEndpoints(app) {
           evidence = {},
           guidanceText = "",
           pinnedDocIds = [],
+          uploadedDocs = [],
         } = reqBody(request);
         const previous = (Array.isArray(sections) ? sections : []).map((x) => ({
           ...x,
@@ -206,11 +208,12 @@ function docRegenEndpoints(app) {
           model: workspace?.chatModel,
         });
         const pinnedResult = await loadPinnedDocs(workspace, pinnedDocIds);
-        pinnedNotices(pinnedResult).forEach((e) =>
+        const uploaded = normalizeUploadedDocs(uploadedDocs);
+        pinnedNotices(pinnedResult, uploaded).forEach((e) =>
           writeResponseChunk(response, e)
         );
         for await (const event of runChatTurn({
-          pinned: pinnedResult.docs,
+          pinned: [...pinnedResult.docs, ...uploaded],
           workspace,
           LLMConnector,
           message,

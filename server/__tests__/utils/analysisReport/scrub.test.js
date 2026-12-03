@@ -27,3 +27,34 @@ describe("demoteHeadings", () => {
     );
   });
 });
+
+jest.mock("../../../utils/prisma", () => ({}));
+const {
+  normalizeUploadedDocs,
+  pinnedNotices,
+} = require("../../../utils/analysisReport/pinned");
+
+describe("directly uploaded documents", () => {
+  it("keeps title and text, drops empty files, caps the count and length", () => {
+    const docs = normalizeUploadedDocs([
+      { title: "표.xlsx", text: "내용".repeat(40000) },
+      { title: "빈 파일", text: "   " },
+      ...Array.from({ length: 8 }, (_, i) => ({
+        title: `문서${i}`,
+        text: "본문",
+      })),
+    ]);
+    expect(docs).toHaveLength(5);
+    expect(docs[0].text.length).toBe(60000);
+    expect(docs.some((d) => d.title === "빈 파일")).toBe(false);
+    expect(normalizeUploadedDocs(undefined)).toEqual([]);
+  });
+
+  it("tells the user the upload was read but not archived", () => {
+    const notes = pinnedNotices({ docs: [], requested: 0, lockedCount: 0 }, [
+      { title: "a", text: "b" },
+    ]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].message).toContain("아카이브에는 저장하지 않음");
+  });
+});

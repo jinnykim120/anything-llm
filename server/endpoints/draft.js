@@ -30,6 +30,7 @@ const { runChatTurn } = require("../utils/analysisReport/chat");
 const { createDraftProfile } = require("../utils/docChat/draftProfile");
 const {
   loadPinnedDocs,
+  normalizeUploadedDocs,
   pinnedNotices,
 } = require("../utils/analysisReport/pinned");
 
@@ -477,6 +478,7 @@ function draftEndpoints(app) {
           threadMessages = [],
           sourceText = "",
           pinnedDocIds = [],
+          uploadedDocs = [],
         } = reqBody(request);
         if (!DATA_SCOPES[dataScope])
           throw new Error(`알 수 없는 자료 범위입니다: ${dataScope}`);
@@ -510,11 +512,12 @@ function draftEndpoints(app) {
           guidance: buildGuidance(dataScope, reportType),
         });
         const pinnedResult = await loadPinnedDocs(workspace, pinnedDocIds);
-        pinnedNotices(pinnedResult).forEach((e) =>
+        const uploaded = normalizeUploadedDocs(uploadedDocs);
+        pinnedNotices(pinnedResult, uploaded).forEach((e) =>
           writeResponseChunk(response, e)
         );
         for await (const event of runChatTurn({
-          pinned: pinnedResult.docs,
+          pinned: [...pinnedResult.docs, ...uploaded],
           workspace,
           LLMConnector,
           message,

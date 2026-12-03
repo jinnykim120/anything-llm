@@ -13,6 +13,7 @@ import {
   CircleNotch,
   ClockCounterClockwise,
   FolderOpen,
+  UploadSimple,
   Plus,
   X,
   SidebarSimple,
@@ -24,6 +25,9 @@ import {
   WarningCircle,
 } from "@phosphor-icons/react";
 import ArchiveSidebar from "@/components/ArchiveSidebar";
+import useChatUploads, {
+  ACCEPT_UPLOADS,
+} from "@/components/WorkspaceChat/ChatContainer/DraftPanel/useChatUploads";
 import { ArchiveDocPickerModal } from "@/components/WorkspaceChat/ChatContainer/DraftPanel/ExtraArchiveDocs";
 import Workspace from "@/models/workspace";
 import showToast from "@/utils/toast";
@@ -81,6 +85,9 @@ export default function AnalysisReport() {
   // 이번 요청에서 직접 지정한 내부 자료 [{id, title}] — 보내면 비워지고, 서버가 다음 요청에도 이어 쓴다.
   const [pinnedDocs, setPinnedDocs] = useState([]);
   const [showPicker, setShowPicker] = useState(false);
+  // 컴퓨터의 파일을 바로 올려 이번 보고서에만 쓴다 (아카이브에는 저장하지 않음).
+  const chatUploads = useChatUploads(slug);
+  const fileInputRef = useRef(null);
   // 왼쪽 사이드바 전체를 접어 작업 화면을 화면 가득 쓴다 (값은 브라우저에 기억).
   const [sidebarHidden, setSidebarHidden] = useState(
     () => window.localStorage.getItem("analysis-sidebar-hidden") === "1"
@@ -182,17 +189,23 @@ export default function AnalysisReport() {
       }));
     const markdown = currentMarkdown();
     const pinnedForSend = pinnedDocs;
+    const uploadsForSend = chatUploads.uploads;
     setInput("");
     setPinnedDocs([]);
+    chatUploads.clear();
     setRunning(true);
     setMessages((cur) => [
       ...cur,
       {
         role: "user",
         text: message,
-        pinned: pinnedForSend.length
-          ? pinnedForSend.map((d) => d.title)
-          : undefined,
+        pinned:
+          pinnedForSend.length || uploadsForSend.length
+            ? [
+                ...pinnedForSend.map((d) => d.title),
+                ...uploadsForSend.map((u) => `${u.title}(올림)`),
+              ]
+            : undefined,
       },
       { role: "assistant", text: "", steps: [], pending: true },
     ]);
@@ -205,6 +218,10 @@ export default function AnalysisReport() {
         evidence,
         asOf,
         pinnedDocIds: pinnedForSend.map((d) => d.id),
+        uploadedDocs: uploadsForSend.map((u) => ({
+          title: u.title,
+          text: u.text,
+        })),
       },
       (event) => {
         if (event.type === "progress")
@@ -796,6 +813,31 @@ export default function AnalysisReport() {
                 >
                   <FolderOpen size={13} /> 내부 자료 지정
                 </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={running || chatUploads.uploading}
+                  title="내 컴퓨터의 파일을 바로 올려 이번 보고서에만 씁니다 (아카이브에는 저장되지 않습니다)"
+                  className="flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                >
+                  {chatUploads.uploading ? (
+                    <CircleNotch size={13} className="animate-spin" />
+                  ) : (
+                    <UploadSimple size={13} />
+                  )}{" "}
+                  {chatUploads.uploading ? "읽는 중…" : "자료 올리기"}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPT_UPLOADS}
+                  className="hidden"
+                  onChange={(e) => {
+                    chatUploads.addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
                 {pinnedDocs.map((d) => (
                   <span
                     key={d.id}
@@ -813,6 +855,23 @@ export default function AnalysisReport() {
                     </button>
                   </span>
                 ))}
+                {chatUploads.uploads.map((u) => (
+                  <span
+                    key={u.id}
+                    className="flex max-w-[260px] items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                    title="올린 파일 — 이번 보고서에만 쓰입니다"
+                  >
+                    <UploadSimple size={11} className="shrink-0" />
+                    <span className="truncate">{u.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => chatUploads.remove(u.id)}
+                      aria-label={`${u.title} 올린 자료 해제`}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
                 {pinnedDocs.length > 0 && (
                   <span className="text-[11px] text-slate-500 dark:text-zinc-500">
                     이 자료를 읽고 요청대로 반영합니다 (예: &quot;이 자료를
@@ -820,7 +879,14 @@ export default function AnalysisReport() {
                   </span>
                 )}
               </div>
-              <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900">
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (!running) chatUploads.addFiles(e.dataTransfer.files);
+                }}
+                className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+              >
                 <textarea
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
