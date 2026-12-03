@@ -95,6 +95,8 @@ export default function ArchiveSidebar({
   slug = "archive-full",
   view = "workspace",
   activeManagement = "overview",
+  // 화면이 자기 목록을 보여 줄 때(예: 분석보고서의 작성 이력) "추출 아카이브 범위 + 기록" 자리를 대신 채운다.
+  middleSlot = null,
 }) {
   if (view === "management") {
     return (
@@ -102,10 +104,10 @@ export default function ArchiveSidebar({
     );
   }
 
-  return <WorkspaceArchiveSidebar slug={slug} />;
+  return <WorkspaceArchiveSidebar slug={slug} middleSlot={middleSlot} />;
 }
 
-function WorkspaceArchiveSidebar({ slug }) {
+function WorkspaceArchiveSidebar({ slug, middleSlot = null }) {
   const { logo } = useLogo();
   const location = useLocation();
   const navigate = useNavigate();
@@ -299,160 +301,171 @@ function WorkspaceArchiveSidebar({ slug }) {
       </div>
 
       {/* 검색 관련 항목 그룹 — 채워진 박스 대신 상단 hairline으로만 구분 (design.md § Component voice) */}
-      <div className="mx-4 mt-1 flex min-h-0 flex-1 flex-col border-t border-slate-200 pt-4 light:border-slate-200 dark:border-zinc-800">
-        <div>
-          <p className="truncate text-xs font-semibold text-blue-600 light:text-blue-600 dark:text-blue-500">
-            {workspaceName}
-          </p>
-          <label className="relative mt-3 block" htmlFor="archive-scope">
-            <span className="sr-only">검색할 아카이브</span>
-            <select
-              id="archive-scope"
-              value={archiveScope}
-              onChange={changeArchiveScope}
-              className="w-full appearance-none rounded-md border border-slate-200 bg-white px-3 py-2 pr-8 text-xs font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 light:border-slate-200 light:bg-white light:text-slate-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
-            >
-              {ARCHIVE_SCOPES.map((scope) => (
-                <option key={scope} value={scope}>
-                  {scope}
-                </option>
-              ))}
-            </select>
-            <CaretDown
-              size={14}
-              aria-hidden="true"
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
-            />
-          </label>
-          <p className="mt-2 text-[11px] text-slate-500 light:text-slate-500 dark:text-zinc-500">
-            {archiveScope === "전체" ? "전체 문서" : `${archiveScope} 아카이브`}
-            {Array.isArray(workspace?.documents) &&
-              ` · 문서 ${workspace.documents.length}개`}{" "}
-            · {searchMode === "rerank" ? "정밀 검색 · ONNX" : "기본 검색"}
-          </p>
-          <SearchScopeBadge variant="line" />
+      {middleSlot ? (
+        <div className="mx-4 mt-1 flex min-h-0 flex-1 flex-col border-t border-slate-200 pt-3 dark:border-zinc-800">
+          {middleSlot}
         </div>
-
-        {!isDocRegen && (
-          <section className="mt-5 flex min-h-0 flex-1 flex-col border-t border-slate-200/80 pt-4 light:border-slate-200/80 dark:border-zinc-800/80">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="truncate text-sm font-semibold text-slate-800 light:text-slate-800 dark:text-zinc-200">
-                기록
-              </h2>
-              <div className="relative flex shrink-0 items-center">
-                <button
-                  type="button"
-                  onClick={createThread}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 transition hover:border-blue-400 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 light:border-blue-200 light:bg-blue-50 light:text-blue-700 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:border-blue-700 dark:hover:bg-blue-950/70"
-                  aria-label="새채팅 시작"
-                >
-                  <Plus size={14} weight="bold" /> 새채팅
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-2 light:border-slate-200 light:bg-white dark:border-zinc-800 dark:bg-zinc-950">
-              <MagnifyingGlass
-                size={15}
-                className="mr-2 shrink-0 text-slate-400 dark:text-zinc-500"
+      ) : (
+        <div className="mx-4 mt-1 flex min-h-0 flex-1 flex-col border-t border-slate-200 pt-4 light:border-slate-200 dark:border-zinc-800">
+          <div>
+            <p className="truncate text-xs font-semibold text-blue-600 light:text-blue-600 dark:text-blue-500">
+              {workspaceName}
+            </p>
+            <label className="relative mt-3 block" htmlFor="archive-scope">
+              <span className="sr-only">검색할 아카이브</span>
+              <select
+                id="archive-scope"
+                value={archiveScope}
+                onChange={changeArchiveScope}
+                className="w-full appearance-none rounded-md border border-slate-200 bg-white px-3 py-2 pr-8 text-xs font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 light:border-slate-200 light:bg-white light:text-slate-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
+              >
+                {ARCHIVE_SCOPES.map((scope) => (
+                  <option key={scope} value={scope}>
+                    {scope}
+                  </option>
+                ))}
+              </select>
+              <CaretDown
+                size={14}
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
               />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="기록 검색"
-                aria-label="기록 검색"
-                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-800 outline-none placeholder:text-slate-400 light:text-slate-800 dark:text-zinc-200 dark:placeholder:text-zinc-600"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery("")}
-                  aria-label="검색어 지우기"
-                  className="border-0 bg-transparent p-0 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
+            </label>
+            <p className="mt-2 text-[11px] text-slate-500 light:text-slate-500 dark:text-zinc-500">
+              {archiveScope === "전체"
+                ? "전체 문서"
+                : `${archiveScope} 아카이브`}
+              {Array.isArray(workspace?.documents) &&
+                ` · 문서 ${workspace.documents.length}개`}{" "}
+              · {searchMode === "rerank" ? "정밀 검색 · ONNX" : "기본 검색"}
+            </p>
+            <SearchScopeBadge variant="line" />
+          </div>
 
-            <nav
-              className="mt-3 min-h-0 flex-1 overflow-y-auto pb-4"
-              aria-label="기록"
-            >
-              {loading && (
-                <p className="px-3 py-4 text-xs text-slate-500 dark:text-zinc-500">
-                  기록을 불러오는 중…
-                </p>
-              )}
-              {!loading && visibleThreads.length === 0 && (
-                <p className="px-3 py-4 text-xs leading-5 text-slate-500 dark:text-zinc-500">
-                  아직 저장된 질의가 없습니다.
-                </p>
-              )}
-              {displayedThreads.map((thread) => {
-                const href = paths.workspace.thread(slug, thread.slug);
-                const active = location.pathname === href;
-                return (
-                  <div
-                    key={thread.slug}
-                    className={`group relative mb-1 rounded transition ${active ? "bg-blue-50 text-blue-700 light:bg-blue-50 light:text-blue-700 dark:bg-blue-950/40 dark:text-blue-300" : "text-slate-600 hover:bg-slate-50 light:text-slate-600 light:hover:bg-slate-50 dark:text-zinc-400 dark:hover:bg-zinc-900"}`}
+          {!isDocRegen && (
+            <section className="mt-5 flex min-h-0 flex-1 flex-col border-t border-slate-200/80 pt-4 light:border-slate-200/80 dark:border-zinc-800/80">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="truncate text-sm font-semibold text-slate-800 light:text-slate-800 dark:text-zinc-200">
+                  기록
+                </h2>
+                <div className="relative flex shrink-0 items-center">
+                  <button
+                    type="button"
+                    onClick={createThread}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 transition hover:border-blue-400 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 light:border-blue-200 light:bg-blue-50 light:text-blue-700 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:border-blue-700 dark:hover:bg-blue-950/70"
+                    aria-label="새채팅 시작"
                   >
-                    <Link to={href} className="block rounded px-3 py-2.5 pr-9">
-                      <p className="truncate text-xs font-medium">
-                        {threadTitle(thread)}
-                      </p>
-                      <p className="mt-1 flex items-center gap-1 text-[10px] opacity-60">
-                        {pinnedThreads.includes(thread.slug) && (
-                          <PushPin size={10} weight="fill" />
-                        )}
-                        기록
-                      </p>
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setOpenThreadMenu((current) =>
-                          current === thread.slug ? null : thread.slug
-                        );
-                      }}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 opacity-0 transition hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 focus:opacity-100 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-                      aria-label={`${threadTitle(thread)} 메뉴`}
-                      aria-expanded={openThreadMenu === thread.slug}
+                    <Plus size={14} weight="bold" /> 새채팅
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-2 light:border-slate-200 light:bg-white dark:border-zinc-800 dark:bg-zinc-950">
+                <MagnifyingGlass
+                  size={15}
+                  className="mr-2 shrink-0 text-slate-400 dark:text-zinc-500"
+                />
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="기록 검색"
+                  aria-label="기록 검색"
+                  className="min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-800 outline-none placeholder:text-slate-400 light:text-slate-800 dark:text-zinc-200 dark:placeholder:text-zinc-600"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery("")}
+                    aria-label="검색어 지우기"
+                    className="border-0 bg-transparent p-0 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              <nav
+                className="mt-3 min-h-0 flex-1 overflow-y-auto pb-4"
+                aria-label="기록"
+              >
+                {loading && (
+                  <p className="px-3 py-4 text-xs text-slate-500 dark:text-zinc-500">
+                    기록을 불러오는 중…
+                  </p>
+                )}
+                {!loading && visibleThreads.length === 0 && (
+                  <p className="px-3 py-4 text-xs leading-5 text-slate-500 dark:text-zinc-500">
+                    아직 저장된 질의가 없습니다.
+                  </p>
+                )}
+                {displayedThreads.map((thread) => {
+                  const href = paths.workspace.thread(slug, thread.slug);
+                  const active = location.pathname === href;
+                  return (
+                    <div
+                      key={thread.slug}
+                      className={`group relative mb-1 rounded transition ${active ? "bg-blue-50 text-blue-700 light:bg-blue-50 light:text-blue-700 dark:bg-blue-950/40 dark:text-blue-300" : "text-slate-600 hover:bg-slate-50 light:text-slate-600 light:hover:bg-slate-50 dark:text-zinc-400 dark:hover:bg-zinc-900"}`}
                     >
-                      <List size={16} weight="bold" />
-                    </button>
-                    {openThreadMenu === thread.slug && (
-                      <ThreadActionsMenu
-                        pinned={pinnedThreads.includes(thread.slug)}
-                        onPin={() => togglePinnedThread(thread.slug)}
-                        onRename={() => renameThread(thread)}
-                        onDelete={() => deleteThread(thread)}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-              {isHistoryCollapsible && (
-                <button
-                  type="button"
-                  onClick={() => setHistoryExpanded((current) => !current)}
-                  className="mt-1 flex w-full items-center justify-center gap-1 rounded px-3 py-2 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 light:text-slate-500 light:hover:bg-slate-100 dark:text-zinc-500 dark:hover:bg-zinc-900 dark:hover:text-zinc-200"
-                >
-                  <CaretDown
-                    size={12}
-                    className={`transition ${historyExpanded ? "rotate-180" : ""}`}
-                  />
-                  {historyExpanded
-                    ? "접기"
-                    : `펼치기 (${visibleThreads.length - HISTORY_COLLAPSE_LIMIT}개 더보기)`}
-                </button>
-              )}
-            </nav>
-          </section>
-        )}
-      </div>
+                      <Link
+                        to={href}
+                        className="block rounded px-3 py-2.5 pr-9"
+                      >
+                        <p className="truncate text-xs font-medium">
+                          {threadTitle(thread)}
+                        </p>
+                        <p className="mt-1 flex items-center gap-1 text-[10px] opacity-60">
+                          {pinnedThreads.includes(thread.slug) && (
+                            <PushPin size={10} weight="fill" />
+                          )}
+                          기록
+                        </p>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setOpenThreadMenu((current) =>
+                            current === thread.slug ? null : thread.slug
+                          );
+                        }}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 opacity-0 transition hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 focus:opacity-100 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                        aria-label={`${threadTitle(thread)} 메뉴`}
+                        aria-expanded={openThreadMenu === thread.slug}
+                      >
+                        <List size={16} weight="bold" />
+                      </button>
+                      {openThreadMenu === thread.slug && (
+                        <ThreadActionsMenu
+                          pinned={pinnedThreads.includes(thread.slug)}
+                          onPin={() => togglePinnedThread(thread.slug)}
+                          onRename={() => renameThread(thread)}
+                          onDelete={() => deleteThread(thread)}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+                {isHistoryCollapsible && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryExpanded((current) => !current)}
+                    className="mt-1 flex w-full items-center justify-center gap-1 rounded px-3 py-2 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 light:text-slate-500 light:hover:bg-slate-100 dark:text-zinc-500 dark:hover:bg-zinc-900 dark:hover:text-zinc-200"
+                  >
+                    <CaretDown
+                      size={12}
+                      className={`transition ${historyExpanded ? "rotate-180" : ""}`}
+                    />
+                    {historyExpanded
+                      ? "접기"
+                      : `펼치기 (${visibleThreads.length - HISTORY_COLLAPSE_LIMIT}개 더보기)`}
+                  </button>
+                )}
+              </nav>
+            </section>
+          )}
+        </div>
+      )}
 
       <div className="mx-4 mt-3 shrink-0 space-y-2">
         <Link

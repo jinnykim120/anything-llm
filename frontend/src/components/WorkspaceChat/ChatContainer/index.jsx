@@ -727,6 +727,9 @@ export default function ChatContainer({
               <DraftPanel
                 source={draftSource}
                 workspace={workspace}
+                threadMessages={chatHistory
+                  .filter((m) => !m.pending && m.content)
+                  .map((m) => ({ role: m.role, text: String(m.content) }))}
                 onClose={() => setDraftSource(null)}
               />
             )}

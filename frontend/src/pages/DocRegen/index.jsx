@@ -23,6 +23,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import ArchiveSidebar from "@/components/ArchiveSidebar";
+import DraftChatDock from "@/components/WorkspaceChat/ChatContainer/DraftPanel/DraftChatDock";
 import paths from "@/utils/paths";
 import Workspace from "@/models/workspace";
 import Classification from "@/models/classification";
@@ -1196,6 +1197,35 @@ export default function DocRegen() {
                 onClick={handleResultClick}
                 className="doc-regen-preview rounded-lg border border-slate-200 bg-white px-5 py-4 text-sm leading-7 dark:border-zinc-800 dark:bg-zinc-900"
                 dangerouslySetInnerHTML={{ __html: previewHtml }}
+              />
+              <DraftChatDock
+                workspace={{ slug }}
+                tone="violet"
+                markdown={result.markdown}
+                baseEvent={{ sections: result.sections }}
+                startTurn={(payload, onEvent) =>
+                  Workspace.docRegenChat(
+                    slug,
+                    {
+                      ...payload,
+                      title: result.title,
+                      sections: result.sections,
+                      guidanceText: guidanceText.trim(),
+                    },
+                    onEvent
+                  )
+                }
+                onApply={(event) =>
+                  setResult((prev) => {
+                    if (!prev) return prev;
+                    // 서버가 돌려준 절 구조(내용·자료 필요 표시 다시 계산)를 그대로 반영한다.
+                    // 이전 버전으로 되돌릴 때는 그 버전에 저장된 절 구조를 쓴다.
+                    const sections = event.sections;
+                    return sections
+                      ? { ...prev, sections, markdown: event.markdown }
+                      : { ...prev, markdown: event.markdown };
+                  })
+                }
               />
             </div>
           )}

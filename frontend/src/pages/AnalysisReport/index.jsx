@@ -12,7 +12,10 @@ import {
   CheckCircle,
   CircleNotch,
   ClockCounterClockwise,
+  FolderOpen,
   Plus,
+  X,
+  SidebarSimple,
   Trash,
   FileDoc,
   FileHtml,
@@ -21,6 +24,7 @@ import {
   WarningCircle,
 } from "@phosphor-icons/react";
 import ArchiveSidebar from "@/components/ArchiveSidebar";
+import { ArchiveDocPickerModal } from "@/components/WorkspaceChat/ChatContainer/DraftPanel/ExtraArchiveDocs";
 import Workspace from "@/models/workspace";
 import showToast from "@/utils/toast";
 import { buildReportHtml } from "./reportHtml";
@@ -74,6 +78,19 @@ export default function AnalysisReport() {
     return Number.isFinite(saved) && saved >= 140 ? saved : 300;
   });
   const [dragging, setDragging] = useState(false);
+  // 이번 요청에서 직접 지정한 내부 자료 [{id, title}] — 보내면 비워지고, 서버가 다음 요청에도 이어 쓴다.
+  const [pinnedDocs, setPinnedDocs] = useState([]);
+  const [showPicker, setShowPicker] = useState(false);
+  // 왼쪽 사이드바 전체를 접어 작업 화면을 화면 가득 쓴다 (값은 브라우저에 기억).
+  const [sidebarHidden, setSidebarHidden] = useState(
+    () => window.localStorage.getItem("analysis-sidebar-hidden") === "1"
+  );
+  useEffect(() => {
+    window.localStorage.setItem(
+      "analysis-sidebar-hidden",
+      sidebarHidden ? "1" : "0"
+    );
+  }, [sidebarHidden]);
   // 작성 이력 — 옆 목록에서 골라 이어 쓴다.
   const [sessionId, setSessionId] = useState(newId);
   const [sessions, setSessions] = useState([]);
@@ -157,18 +174,38 @@ export default function AnalysisReport() {
     if (!message || running) return;
     const history = messages
       .filter((m) => m.text && !m.error)
-      .map((m) => ({ role: m.role, text: m.text }));
+      .map((m) => ({
+        role: m.role,
+        text: m.pinned?.length
+          ? `${m.text} (지정 자료: ${m.pinned.join(", ")})`
+          : m.text,
+      }));
     const markdown = currentMarkdown();
+    const pinnedForSend = pinnedDocs;
     setInput("");
+    setPinnedDocs([]);
     setRunning(true);
     setMessages((cur) => [
       ...cur,
-      { role: "user", text: message },
+      {
+        role: "user",
+        text: message,
+        pinned: pinnedForSend.length
+          ? pinnedForSend.map((d) => d.title)
+          : undefined,
+      },
       { role: "assistant", text: "", steps: [], pending: true },
     ]);
     streamRef.current = Workspace.analysisReportChat(
       slug,
-      { message, history, markdown, evidence, asOf },
+      {
+        message,
+        history,
+        markdown,
+        evidence,
+        asOf,
+        pinnedDocIds: pinnedForSend.map((d) => d.id),
+      },
       (event) => {
         if (event.type === "progress")
           setMessages((cur) => {
@@ -230,12 +267,13 @@ export default function AnalysisReport() {
     asOf,
     messages: messages
       .filter((m) => !m.pending)
-      .map(({ role, text, steps, changed, error }) => ({
+      .map(({ role, text, steps, changed, error, pinned }) => ({
         role,
         text,
         steps,
         changed,
         error,
+        pinned,
       })),
     markdown: over.markdown ?? report?.markdown ?? "",
     evidence,
@@ -437,75 +475,122 @@ export default function AnalysisReport() {
 
   const hints = report ? FOLLOW_UP_HINTS : FIRST_HINTS;
 
+  const historyPanel = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center justify-between px-1 pb-2 pt-1">
+        <span className="flex items-center gap-1.5 text-xs font-bold">
+          <ClockCounterClockwise size={14} /> 작성 이력
+        </span>
+        <button
+          type="button"
+          onClick={newReport}
+          disabled={running}
+          title="새 보고서 시작"
+          className="flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-semibold hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 dark:border-zinc-700"
+        >
+          <Plus size={12} weight="bold" /> 새 보고서
+        </button>
+      </div>
+      <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-0 pb-3">
+        {sessions.length === 0 && (
+          <li className="px-2 py-3 text-[11px] leading-snug text-slate-500 dark:text-zinc-500">
+            아직 이력이 없습니다. 질문하면 여기에 쌓이고, 다른 일을 하다
+            돌아와도 이어서 쓸 수 있습니다.
+          </li>
+        )}
+        {sessions.map((x) => (
+          <li key={x.id}>
+            <div
+              className={`group flex items-start gap-1 rounded-lg px-2 py-2 ${
+                x.id === sessionId
+                  ? "bg-sky-50 dark:bg-sky-950/30"
+                  : "hover:bg-slate-50 dark:hover:bg-zinc-900"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => openSession(x.id)}
+                className="min-w-0 flex-1 text-left"
+              >
+                <span className="line-clamp-2 text-xs font-medium">
+                  {x.title}
+                </span>
+                <span className="mt-0.5 block text-[10px] text-slate-400 dark:text-zinc-600">
+                  {when(x.updatedAt)} · 대화 {x.turns}회
+                  {x.hasReport ? "" : " · 보고서 없음"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => removeSession(x.id)}
+                title="이력 삭제"
+                className="shrink-0 rounded p-1 text-slate-400 opacity-0 hover:text-red-500 group-hover:opacity-100"
+              >
+                <Trash size={13} />
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100">
-      <ArchiveSidebar slug={slug} />
+      {!sidebarHidden && (
+        <ArchiveSidebar slug={slug} middleSlot={historyPanel} />
+      )}
       <div className="flex min-w-0 flex-1 overflow-hidden">
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex dark:border-zinc-800 dark:bg-zinc-950">
-          <div className="flex items-center justify-between px-4 pb-2 pt-3">
-            <span className="flex items-center gap-1.5 text-xs font-bold">
-              <ClockCounterClockwise size={14} /> 작성 이력
-            </span>
-            <button
-              type="button"
-              onClick={newReport}
-              disabled={running}
-              title="새 보고서 시작"
-              className="flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-semibold hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 dark:border-zinc-700"
-            >
-              <Plus size={12} weight="bold" /> 새 보고서
-            </button>
-          </div>
-          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
-            {sessions.length === 0 && (
-              <li className="px-2 py-3 text-[11px] leading-snug text-slate-500 dark:text-zinc-500">
-                아직 이력이 없습니다. 질문하면 여기에 쌓이고, 다른 일을 하다
-                돌아와도 이어서 쓸 수 있습니다.
-              </li>
-            )}
-            {sessions.map((x) => (
-              <li key={x.id}>
-                <div
-                  className={`group flex items-start gap-1 rounded-lg px-2 py-2 ${
-                    x.id === sessionId
-                      ? "bg-sky-50 dark:bg-sky-950/30"
-                      : "hover:bg-slate-50 dark:hover:bg-zinc-900"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => openSession(x.id)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <span className="line-clamp-2 text-xs font-medium">
-                      {x.title}
-                    </span>
-                    <span className="mt-0.5 block text-[10px] text-slate-400 dark:text-zinc-600">
-                      {when(x.updatedAt)} · 대화 {x.turns}회
-                      {x.hasReport ? "" : " · 보고서 없음"}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeSession(x.id)}
-                    title="이력 삭제"
-                    className="shrink-0 rounded p-1 text-slate-400 opacity-0 hover:text-red-500 group-hover:opacity-100"
-                  >
-                    <Trash size={13} />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </aside>
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-6 py-3 dark:border-zinc-800">
+            <button
+              type="button"
+              onClick={() => setSidebarHidden((v) => !v)}
+              title={
+                sidebarHidden
+                  ? "사이드바 펼치기"
+                  : "사이드바 접고 화면 넓게 쓰기"
+              }
+              className="mr-1 flex h-7 w-7 items-center justify-center rounded border border-slate-300 text-slate-500 hover:border-sky-400 hover:text-sky-700 dark:border-zinc-700"
+            >
+              <SidebarSimple size={15} />
+            </button>
             <ChartBar size={20} weight="bold" className="text-sky-600" />
             <h1 className="text-base font-bold">분석보고서 tool</h1>
             <span className="text-xs text-slate-500 dark:text-zinc-500">
               질문하면 1차 안이 만들어지고, 채팅으로 계속 고칩니다
             </span>
-            <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-500">
+            {sidebarHidden && (
+              <div className="ml-auto flex items-center gap-1.5">
+                <select
+                  value={sessionId}
+                  onChange={(e) => openSession(e.target.value)}
+                  className="max-w-[220px] rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-950"
+                >
+                  <option value={sessionId}>
+                    {report?.title || "현재 작성 중"}
+                  </option>
+                  {sessions
+                    .filter((x) => x.id !== sessionId)
+                    .map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.title}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={newReport}
+                  disabled={running}
+                  className="flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-semibold hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 dark:border-zinc-700"
+                >
+                  <Plus size={12} weight="bold" /> 새 보고서
+                </button>
+              </div>
+            )}
+            <label
+              className={`${sidebarHidden ? "" : "ml-auto"} flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-500`}
+            >
               기준 날짜
               <input
                 type="date"
@@ -648,6 +733,12 @@ export default function AnalysisReport() {
                       {m.text && (
                         <p className="whitespace-pre-wrap">{m.text}</p>
                       )}
+                      {m.pinned?.length > 0 && (
+                        <p className="mt-1 flex items-start gap-1 text-[11px] opacity-90">
+                          <FolderOpen size={12} className="mt-0.5 shrink-0" />
+                          지정 자료: {m.pinned.join(", ")}
+                        </p>
+                      )}
                       {m.steps?.length > 0 && (
                         <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500 dark:text-zinc-500">
                           {m.steps.map((s, k) => (
@@ -680,7 +771,7 @@ export default function AnalysisReport() {
               </div>
             )}
 
-            <div className="shrink-0 px-6 pb-4 pt-2">
+            <div className="shrink-0 pb-4 pl-6 pr-28 pt-2">
               {!running && (
                 <div className="mb-2 flex flex-wrap gap-1.5">
                   {hints.map((h) => (
@@ -695,6 +786,40 @@ export default function AnalysisReport() {
                   ))}
                 </div>
               )}
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowPicker(true)}
+                  disabled={running}
+                  title="아카이브의 문서를 골라 이번 요청에 연결하거나, 그 문서를 분석해 내용을 추가합니다"
+                  className="flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                >
+                  <FolderOpen size={13} /> 내부 자료 지정
+                </button>
+                {pinnedDocs.map((d) => (
+                  <span
+                    key={d.id}
+                    className="flex max-w-[260px] items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 text-[11px] text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
+                  >
+                    <span className="truncate">{d.title}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPinnedDocs((cur) => cur.filter((x) => x.id !== d.id))
+                      }
+                      aria-label={`${d.title} 지정 해제`}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+                {pinnedDocs.length > 0 && (
+                  <span className="text-[11px] text-slate-500 dark:text-zinc-500">
+                    이 자료를 읽고 요청대로 반영합니다 (예: &quot;이 자료를
+                    분석해 사내 연계에 추가해 줘&quot;)
+                  </span>
+                )}
+              </div>
               <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900">
                 <textarea
                   value={input}
@@ -741,6 +866,17 @@ export default function AnalysisReport() {
           </section>
         </main>
       </div>
+      {showPicker && (
+        <ArchiveDocPickerModal
+          workspace={{ slug }}
+          alreadyPicked={pinnedDocs}
+          onClose={() => setShowPicker(false)}
+          onConfirm={(docs) => {
+            setPinnedDocs((cur) => [...cur, ...docs].slice(0, 5));
+            setShowPicker(false);
+          }}
+        />
+      )}
     </div>
   );
 }

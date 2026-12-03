@@ -153,6 +153,50 @@ async function complete(LLMConnector, system, user, temperature = 0.2) {
   return text;
 }
 
+// ------------------------------------------------------------------ 사용자가 지정한 내부 자료
+const PINNED_NOW_CHARS = 9000; // 이번 요청에서 지정한 자료는 길게 읽는다
+const PINNED_KEPT_CHARS = 3500; // 앞서 지정한 자료는 다음 턴에도 이어서 쓰되 짧게 들고 간다
+const PINNED_KEEP_MAX = 6;
+
+/** 앞서 지정한 자료와 이번에 지정한 자료를 합친다 (제목 기준, 최근 것이 앞). */
+function mergePinned(prev = [], now = []) {
+  const kept = (Array.isArray(prev) ? prev : []).map((p) => ({
+    title: p.title,
+    text: String(p.text || "").slice(0, PINNED_KEPT_CHARS),
+  }));
+  const fresh = now.map((p) => ({
+    title: p.title,
+    text: String(p.text || "").slice(0, PINNED_KEPT_CHARS),
+  }));
+  const seen = new Set(fresh.map((p) => p.title));
+  return [...fresh, ...kept.filter((p) => !seen.has(p.title))].slice(
+    0,
+    PINNED_KEEP_MAX
+  );
+}
+
+function pinnedBlock(now = [], earlier = []) {
+  const nowTitles = new Set(now.map((p) => p.title));
+  const parts = [];
+  if (now.length)
+    parts.push(
+      `[사용자가 이번 요청에서 직접 지정한 내부 자료 — 우선 근거로 읽고 요청대로 연결하거나 분석해 반영]\n` +
+        now
+          .map(
+            (p, i) =>
+              `(지정 ${i + 1}) ${p.title}\n${String(p.text || "").slice(0, PINNED_NOW_CHARS)}`
+          )
+          .join("\n\n")
+    );
+  const older = earlier.filter((p) => !nowTitles.has(p.title));
+  if (older.length)
+    parts.push(
+      `[앞서 지정했던 내부 자료 — 필요하면 계속 근거로 사용]\n` +
+        older.map((p) => `(${p.title})\n${p.text}`).join("\n\n")
+    );
+  return parts.join("\n\n");
+}
+
 function historyText(history = []) {
   const turns = (Array.isArray(history) ? history : [])
     .filter((m) => m && (m.role === "user" || m.role === "assistant") && m.text)
@@ -207,6 +251,10 @@ function guidanceFor(heading) {
 
 async function writeSection({
   LLMConnector,
+  profile = analysisProfile,
+  context = "",
+  pinnedNow = [],
+  pinnedEarlier = [],
   topic,
   asOf,
   edit,
@@ -215,11 +263,12 @@ async function writeSection({
   history,
   evidence,
 }) {
-  const guide = guidanceFor(edit.heading);
+  const guide = profile.guidanceFor(edit.heading);
   const user = [
     `[이슈] ${topic}`,
     `[기준 날짜] ${asOf}`,
     "",
+    context ? `[이 문서를 만들게 된 채팅 내용]\n${context}\n` : "",
     `[대화]\n${historyText(history)}`,
     "",
     `[작성할 절] ${edit.heading}`,
@@ -234,13 +283,14 @@ async function writeSection({
           .map((s) => `## ${s.heading}\n${s.body.slice(0, 900)}`)
           .join("\n\n")}`
       : "",
-    evidenceFor(edit.evidence || "both", evidence)
-      ? `[근거 자료]\n${evidenceFor(edit.evidence || "both", evidence)}`
+    pinnedBlock(pinnedNow, pinnedEarlier),
+    profile.evidenceText(edit.evidence || "both", evidence)
+      ? `[근거 자료]\n${profile.evidenceText(edit.evidence || "both", evidence)}`
       : "",
   ]
     .filter(Boolean)
     .join("\n");
-  const text = await complete(LLMConnector, SYSTEM_PROMPT, user);
+  const text = await complete(LLMConnector, profile.system, user);
   return scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, "")).trim();
 }
 
@@ -271,12 +321,99 @@ async function writeSummary({ LLMConnector, topic, asOf, sections }) {
 }
 
 // ------------------------------------------------------------------ 한 턴
+// ------------------------------------------------------------------ 프로필
+// 같은 대화 엔진을 문서 종류마다 다른 규칙으로 쓴다. 프로필이 정하는 것:
+//   system/planSystem  모델에게 주는 역할·규칙
+//   parse/compose      markdown ↔ 절 목록 변환 (제목·배너·번호 규칙)
+//   guidanceFor        절마다의 작성 원칙
+//   evidenceText       근거를 프롬프트에 넣는 모양
+//   research           계획이 요청한 검색을 실제로 수행 (진행 상황을 흘려보낸다)
+//   summary            맨 앞 요약 절을 둘지 (없으면 null)
+//   renumber           절 번호를 다시 매길지
+//   defaultInsertBefore 새 절을 따로 지정하지 않을 때 이 제목 앞에 넣는다
+const analysisProfile = {
+  system: SYSTEM_PROMPT,
+  planSystem: PLAN_SYSTEM,
+  parse: parseReport,
+  compose: composeReport,
+  guidanceFor,
+  evidenceText: evidenceFor,
+  summary: { heading: SUMMARY_HEADING, minSections: MIN_SECTIONS_FOR_SUMMARY },
+  renumber: true,
+  defaultInsertBefore: "검토 체크",
+  deriveTitle: ({ current, rawTitle, request }) => {
+    const topic = (current.title || rawTitle || request)
+      .replace(/\s*(분석\s*)?보고서$/, "")
+      .trim();
+    return {
+      topic,
+      title:
+        current.title ||
+        (/보고서$/.test(rawTitle) ? rawTitle : `${topic} 분석 보고서`),
+    };
+  },
+  outlineLabel: "현재 보고서 목차와 앞부분",
+  evidenceDigest: (evidence) =>
+    `외부 기사 ${(evidence.news || []).length}건: ${
+      (evidence.news || [])
+        .map((n) => n.title)
+        .slice(0, 10)
+        .join(" / ") || "없음"
+    } · 사내 대목 ${(evidence.internal || []).length}건`,
+  async *research({ workspace, LLMConnector, plan, evidence }) {
+    let next = evidence;
+    const wantsNews = (plan.research?.news || [])
+      .map(String)
+      .filter(Boolean)
+      .slice(0, 4);
+    const wantsInternal = (plan.research?.internal || [])
+      .map(String)
+      .filter(Boolean)
+      .slice(0, 4);
+    if (wantsNews.length) {
+      yield {
+        type: "progress",
+        step: "news",
+        message: `외부 뉴스 검색: ${wantsNews.join(" · ")}`,
+      };
+      const news = await collectNews(wantsNews, { maxItems: 8, readCount: 5 });
+      next = mergeEvidence(next, news, []);
+      yield {
+        type: "progress",
+        step: "news_done",
+        message: `뉴스 ${news.length}건 찾음, 원문 ${news.filter((n) => n.body).length}건 읽음`,
+      };
+    }
+    if (wantsInternal.length) {
+      yield {
+        type: "progress",
+        step: "internal",
+        message: `사내 일반 자료 검색: ${wantsInternal.join(" · ")}`,
+      };
+      const internal = await collectInternal({
+        workspace,
+        LLMConnector,
+        queries: wantsInternal,
+      });
+      next = mergeEvidence(next, [], internal.passages);
+      yield {
+        type: "progress",
+        step: "internal_done",
+        message: `사내 대목 ${internal.passages.length}건`,
+      };
+    }
+    return next;
+  },
+};
+
 /**
  * @param {object} p
  * @param {string} p.message        사용자의 새 요청
  * @param {Array<{role:string,text:string}>} p.history  이전 대화
- * @param {string} p.markdown       현재 보고서 (없으면 새로 시작)
+ * @param {string} p.markdown       현재 문서 (없으면 새로 시작)
  * @param {{news:Array, internal:Array}} p.evidence  지금까지 모은 근거
+ * @param {string} [p.context]      이 문서를 만들게 된 채팅 내용 (초안은 질문·답변 전체)
+ * @param {object} [p.profile]      문서 종류별 규칙 (기본: 분석보고서)
  * @returns {AsyncGenerator<object>} progress / done 이벤트
  */
 async function* runChatTurn({
@@ -287,11 +424,14 @@ async function* runChatTurn({
   markdown = "",
   evidence = {},
   asOf,
+  context = "",
+  profile = analysisProfile,
+  pinned = [],
 }) {
   const request = String(message || "").trim();
   if (!request) throw new Error("요청 내용을 입력해 주세요.");
 
-  const current = parseReport(markdown);
+  const current = profile.parse(markdown);
   let sections = current.sections;
 
   yield {
@@ -301,20 +441,31 @@ async function* runChatTurn({
   };
   const planText = await complete(
     LLMConnector,
-    PLAN_SYSTEM,
+    profile.planSystem,
     [
       `[기준 날짜] ${asOf}`,
       `[현재 제목] ${current.title || "(없음)"}`,
-      `[현재 보고서 목차와 앞부분]\n${outlineText(sections)}`,
-      `[이미 모아 둔 근거] 외부 기사 ${(evidence.news || []).length}건: ${
-        (evidence.news || [])
-          .map((n) => n.title)
-          .slice(0, 10)
-          .join(" / ") || "없음"
-      } · 사내 대목 ${(evidence.internal || []).length}건`,
+      `[${profile.outlineLabel}]\n${outlineText(sections)}`,
+      `[이미 모아 둔 근거] ${profile.evidenceDigest(evidence)}`,
+      context ? `[이 문서를 만들게 된 채팅 내용]\n${context}` : "",
+      pinned.length
+        ? `[사용자가 이번에 직접 지정한 내부 자료 — 이 자료를 요청대로 연결·분석해 반영할 절을 고르세요]\n${pinned
+            .map(
+              (p) =>
+                `- ${p.title}: ${String(p.text || "")
+                  .replace(/\s+/g, " ")
+                  .slice(0, 700)}`
+            )
+            .join("\n")}`
+        : "",
+      (evidence.pinned || []).length
+        ? `[앞서 지정했던 내부 자료] ${(evidence.pinned || []).map((p) => p.title).join(" / ")}`
+        : "",
       `[지금까지의 대화]\n${historyText(history)}`,
       `[새 요청]\n${request}`,
-    ].join("\n\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     0.1
   );
   const plan = extractJson(planText) || {};
@@ -337,75 +488,38 @@ async function* runChatTurn({
         ? e.evidence
         : "both",
     }));
-  const rawTitle = String(plan.title || "").trim();
-  const topic = (current.title || rawTitle || request)
-    .replace(/\s*(분석\s*)?보고서$/, "")
-    .trim();
-  const title =
-    current.title ||
-    (/보고서$/.test(rawTitle) ? rawTitle : `${topic} 분석 보고서`);
+  const { topic, title } = profile.deriveTitle({
+    current,
+    rawTitle: String(plan.title || "").trim(),
+    request,
+  });
 
-  // 계획이 비어 있으면(질문에 답만 하는 턴) 보고서는 그대로 둔다.
-  const wantsNews = (plan.research?.news || [])
-    .map(String)
-    .filter(Boolean)
-    .slice(0, 4);
-  const wantsInternal = (plan.research?.internal || [])
-    .map(String)
-    .filter(Boolean)
-    .slice(0, 4);
+  // 계획이 비어 있으면(질문에 답만 하는 턴) 문서는 그대로 둔다.
   if (!edits.length) {
     yield {
       type: "done",
       unchanged: true,
-      reply: String(
-        plan.reply || "보고서에는 변경할 부분이 없었습니다."
-      ).trim(),
+      reply: String(plan.reply || "문서에는 변경할 부분이 없었습니다.").trim(),
       markdown: markdown || "",
       title,
-      evidence,
+      evidence: { ...evidence, pinned: mergePinned(evidence.pinned, pinned) },
       changed: [],
     };
     return;
   }
 
-  let nextEvidence = evidence;
-  let newsFound = 0;
-  let newsRead = 0;
-  if (wantsNews.length) {
-    yield {
-      type: "progress",
-      step: "news",
-      message: `외부 뉴스 검색: ${wantsNews.join(" · ")}`,
-    };
-    const news = await collectNews(wantsNews, { maxItems: 8, readCount: 5 });
-    newsFound = news.length;
-    newsRead = news.filter((n) => n.body).length;
-    nextEvidence = mergeEvidence(nextEvidence, news, []);
-    yield {
-      type: "progress",
-      step: "news_done",
-      message: `뉴스 ${newsFound}건 찾음, 원문 ${newsRead}건 읽음`,
-    };
-  }
-  if (wantsInternal.length) {
-    yield {
-      type: "progress",
-      step: "internal",
-      message: `사내 일반 자료 검색: ${wantsInternal.join(" · ")}`,
-    };
-    const internal = await collectInternal({
-      workspace,
-      LLMConnector,
-      queries: wantsInternal,
-    });
-    nextEvidence = mergeEvidence(nextEvidence, [], internal.passages);
-    yield {
-      type: "progress",
-      step: "internal_done",
-      message: `사내 대목 ${internal.passages.length}건`,
-    };
-  }
+  const researched = yield* profile.research({
+    workspace,
+    LLMConnector,
+    plan,
+    evidence,
+    request,
+  });
+  // 지정한 자료는 다음 턴에서도 이어 쓸 수 있게 근거 꾸러미에 함께 담아 돌려보낸다.
+  const nextEvidence = {
+    ...researched,
+    pinned: mergePinned(evidence.pinned, pinned),
+  };
 
   const changed = [];
   for (const edit of edits) {
@@ -424,6 +538,8 @@ async function* runChatTurn({
     };
     const body = await writeSection({
       LLMConnector,
+      profile,
+      context,
       topic,
       asOf,
       edit,
@@ -431,6 +547,8 @@ async function* runChatTurn({
       sections,
       history: [...history, { role: "user", text: request }],
       evidence: nextEvidence,
+      pinnedNow: pinned,
+      pinnedEarlier: evidence.pinned || [],
     });
     if (idx >= 0) {
       sections = sections.map((s, i) => (i === idx ? { ...s, body } : s));
@@ -439,47 +557,56 @@ async function* runChatTurn({
       const afterIdx = edit.after
         ? sections.findIndex((s) => sameHeading(s.heading, edit.after))
         : -1;
-      // 새 절은 지정한 절 뒤에, 없으면 '검토 체크' 앞(있다면)·아니면 맨 뒤에 둔다.
-      const checkIdx = sections.findIndex((s) =>
-        sameHeading(s.heading, "검토 체크")
-      );
+      // 새 절은 지정한 절 뒤에, 없으면 프로필이 정한 절 앞(있다면)·아니면 맨 뒤에 둔다.
+      const beforeIdx = profile.defaultInsertBefore
+        ? sections.findIndex((s) =>
+            sameHeading(s.heading, profile.defaultInsertBefore)
+          )
+        : -1;
       const at =
         afterIdx >= 0
           ? afterIdx + 1
-          : checkIdx >= 0
-            ? checkIdx
+          : beforeIdx >= 0
+            ? beforeIdx
             : sections.length;
       sections = [...sections.slice(0, at), entry, ...sections.slice(at)];
     }
     changed.push(edit.heading);
   }
 
-  const body = sections.filter((s) => !sameHeading(s.heading, SUMMARY_HEADING));
-  if (
-    changed.length &&
-    body.length >= MIN_SECTIONS_FOR_SUMMARY &&
-    plan.updateSummary !== false
-  ) {
-    yield {
-      type: "progress",
-      step: "summary",
-      message: "요약 비교표를 갱신하는 중…",
-    };
-    const summary = await writeSummary({ LLMConnector, topic, asOf, sections });
-    const without = sections.filter(
-      (s) => !sameHeading(s.heading, SUMMARY_HEADING)
+  if (profile.summary) {
+    const summaryHeading = profile.summary.heading;
+    const body = sections.filter(
+      (s) => !sameHeading(s.heading, summaryHeading)
     );
-    sections = [{ heading: SUMMARY_HEADING, body: summary }, ...without];
+    if (
+      changed.length &&
+      body.length >= profile.summary.minSections &&
+      plan.updateSummary !== false
+    ) {
+      yield {
+        type: "progress",
+        step: "summary",
+        message: "요약 비교표를 갱신하는 중…",
+      };
+      const summary = await writeSummary({
+        LLMConnector,
+        topic,
+        asOf,
+        sections,
+      });
+      sections = [{ heading: summaryHeading, body: summary }, ...body];
+    }
   }
 
-  const finalSections = renumber(sections);
+  const finalSections = profile.renumber ? renumber(sections) : sections;
   yield {
     type: "done",
     unchanged: false,
     reply: String(
       plan.reply || `${changed.join(", ")} 부분을 반영했습니다.`
     ).trim(),
-    markdown: composeReport({ title, asOf, sections: finalSections }),
+    markdown: profile.compose({ title, asOf, sections: finalSections }),
     title,
     evidence: nextEvidence,
     changed,
@@ -488,6 +615,13 @@ async function* runChatTurn({
 
 module.exports = {
   runChatTurn,
+  mergePinned,
+  pinnedBlock,
+  analysisProfile,
+  complete,
+  historyText,
+  outlineText,
+  sameHeading,
   parseReport,
   composeReport,
   renumber,

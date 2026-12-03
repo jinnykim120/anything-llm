@@ -24,6 +24,13 @@ const { getLLMProvider, stripThinkingFromText } = require("../utils/helpers");
 const { webSearch } = require("../utils/webSearch");
 const { COMPANY_GLOSSARY } = require("../utils/prompts/companyGlossary");
 const { resolveOwnedArchiveDocs } = require("../utils/docRegen");
+const { writeResponseChunk } = require("../utils/helpers/chat/responses");
+const { runChatTurn } = require("../utils/analysisReport/chat");
+const { createDraftProfile } = require("../utils/docChat/draftProfile");
+const {
+  loadPinnedDocs,
+  pinnedNotices,
+} = require("../utils/analysisReport/pinned");
 
 // [auto-docu 근거 문서 추가] 통계분석의 MAX_UPLOADED_TEXT_CHARS_PER_FILE과
 // 같은 값 — 반기보고서급 대형 문서 하나가 컨텍스트를 통째로 잡아먹지 않게.
@@ -271,31 +278,32 @@ function buildMessages({
   const guidance = buildGuidance(dataScope, reportType);
   const label = comboLabel(dataScope, reportType);
   const hasArchiveDocs = archiveDocs.length > 0;
-  const system = [
-    "당신은 한국의 공공·기업 정책지원 실무자를 돕는 문서 작성 보조자입니다.",
-    dataScope === "answer_plus_web"
-      ? "아래 '사실 근거'와 '외부 검색 자료'에 담긴 내용만을 근거로 문서를 작성합니다."
-      : "아래 '사실 근거'에 담긴 내용만을 근거로 문서를 작성합니다.",
-    hasArchiveDocs
-      ? "'추가 아카이브 자료'가 있으면 사실 근거와 동등한 근거로 취급해 반영합니다."
-      : "",
-    dataScope === "answer_plus_web"
-      ? "사실 근거와 외부 검색 자료에 없는 수치, 날짜, 기관명, 인용, 결론을 새로 만들어 내지 마십시오."
-      : hasArchiveDocs
-        ? "사실 근거와 추가 아카이브 자료에 없는 수치, 날짜, 기관명, 인용, 결론을 새로 만들어 내지 마십시오."
-        : "사실 근거에 없는 수치, 날짜, 기관명, 인용, 결론을 새로 만들어 내지 마십시오.",
-    "이메일 주소, 전화번호, 담당자명 등 개인·계정 정보는 사실 근거에 실제로",
-    "적혀 있는 경우에만 사용하고, 없으면 '추가 확인 필요'로만 표시하십시오.",
-    "이 시스템(운영 환경)의 사용자·개발자 계정 정보를 절대 언급하지 마십시오.",
-    "근거가 부족한 부분은 추측하지 말고 '추가 확인 필요'로 표시합니다.",
-    "표현을 다듬고 구조를 갖추되, 사실 자체는 바꾸지 않습니다.",
-    "출력은 한국어 Markdown. 첫 줄은 '# 제목' 형식의 제목 한 줄.",
-    "작성 지침에 나열된 절 제목은 반드시 '##' 마크다운 헤딩으로 표시하십시오.",
-    "'□', '▶' 같은 기호나 굵은 글씨로 절 제목을 대신하지 마십시오 — 렌더러가",
-    "'##' 헤딩만 서식을 입히므로, 다른 표기는 문서에서 밋밋하게 보입니다.",
-  ]
-    .filter(Boolean)
-    .join("\n") + `\n\n${COMPANY_GLOSSARY}`;
+  const system =
+    [
+      "당신은 한국의 공공·기업 정책지원 실무자를 돕는 문서 작성 보조자입니다.",
+      dataScope === "answer_plus_web"
+        ? "아래 '사실 근거'와 '외부 검색 자료'에 담긴 내용만을 근거로 문서를 작성합니다."
+        : "아래 '사실 근거'에 담긴 내용만을 근거로 문서를 작성합니다.",
+      hasArchiveDocs
+        ? "'추가 아카이브 자료'가 있으면 사실 근거와 동등한 근거로 취급해 반영합니다."
+        : "",
+      dataScope === "answer_plus_web"
+        ? "사실 근거와 외부 검색 자료에 없는 수치, 날짜, 기관명, 인용, 결론을 새로 만들어 내지 마십시오."
+        : hasArchiveDocs
+          ? "사실 근거와 추가 아카이브 자료에 없는 수치, 날짜, 기관명, 인용, 결론을 새로 만들어 내지 마십시오."
+          : "사실 근거에 없는 수치, 날짜, 기관명, 인용, 결론을 새로 만들어 내지 마십시오.",
+      "이메일 주소, 전화번호, 담당자명 등 개인·계정 정보는 사실 근거에 실제로",
+      "적혀 있는 경우에만 사용하고, 없으면 '추가 확인 필요'로만 표시하십시오.",
+      "이 시스템(운영 환경)의 사용자·개발자 계정 정보를 절대 언급하지 마십시오.",
+      "근거가 부족한 부분은 추측하지 말고 '추가 확인 필요'로 표시합니다.",
+      "표현을 다듬고 구조를 갖추되, 사실 자체는 바꾸지 않습니다.",
+      "출력은 한국어 Markdown. 첫 줄은 '# 제목' 형식의 제목 한 줄.",
+      "작성 지침에 나열된 절 제목은 반드시 '##' 마크다운 헤딩으로 표시하십시오.",
+      "'□', '▶' 같은 기호나 굵은 글씨로 절 제목을 대신하지 마십시오 — 렌더러가",
+      "'##' 헤딩만 서식을 입히므로, 다른 표기는 문서에서 밋밋하게 보입니다.",
+    ]
+      .filter(Boolean)
+      .join("\n") + `\n\n${COMPANY_GLOSSARY}`;
 
   const user = [
     `## 작성 유형\n${label}`,
@@ -350,14 +358,15 @@ function buildBlockReviseMessages({
   instruction,
   surroundingContext,
 }) {
-  const system = [
-    "당신은 한국어 보고서 문서의 한 부분(블록)만 다듬는 편집 보조자입니다.",
-    "아래 '수정할 부분'의 마크다운만 사용자 요청에 맞게 다시 쓰십시오.",
-    "그 앞뒤에 있는 문서의 다른 부분은 절대 언급하거나 새로 만들지 않습니다.",
-    "형식(제목 레벨 '#'/'##' 개수, 목록/표 여부)은 원래 블록과 같게 유지하십시오.",
-    "사실 근거 없는 새로운 수치·날짜·기관명·인용을 만들어 내지 마십시오.",
-    "결과는 수정된 마크다운 텍스트만 출력하십시오. 설명, 따옴표, 코드펜스 없이.",
-  ].join("\n") + `\n\n${COMPANY_GLOSSARY}`;
+  const system =
+    [
+      "당신은 한국어 보고서 문서의 한 부분(블록)만 다듬는 편집 보조자입니다.",
+      "아래 '수정할 부분'의 마크다운만 사용자 요청에 맞게 다시 쓰십시오.",
+      "그 앞뒤에 있는 문서의 다른 부분은 절대 언급하거나 새로 만들지 않습니다.",
+      "형식(제목 레벨 '#'/'##' 개수, 목록/표 여부)은 원래 블록과 같게 유지하십시오.",
+      "사실 근거 없는 새로운 수치·날짜·기관명·인용을 만들어 내지 마십시오.",
+      "결과는 수정된 마크다운 텍스트만 출력하십시오. 설명, 따옴표, 코드펜스 없이.",
+    ].join("\n") + `\n\n${COMPANY_GLOSSARY}`;
   const user = [
     surroundingContext
       ? `## 문서 맥락(참고용, 수정 대상 아님)\n${surroundingContext}`
@@ -435,6 +444,88 @@ function draftEndpoints(app) {
           .status(e.code === "RATE_LIMITED" ? 429 : 500)
           .json({ error: e.message || "수정 중 오류가 발생했습니다." });
       }
+    }
+  );
+
+  // [문서 초안 — 대화로 고치기] 만들어진 초안을 채팅으로 이어서 고친다. 채팅 전체와 사내 자료
+  // 검색(자료 범위가 허용하면 외부 검색)을 근거로, 요청과 관련된 절만 다시 쓴다.
+  //   POST /workspace/:slug/draft/chat  SSE
+  //   { message, history, markdown, evidence, dataScope, reportType, threadMessages, sourceText }
+  app.post(
+    "/workspace/:slug/draft/chat",
+    [validatedRequest, flexUserRoleValid([ROLES.all]), validWorkspaceSlug],
+    async (request, response) => {
+      response.setHeader("Cache-Control", "no-cache");
+      response.setHeader("Content-Type", "text/event-stream");
+      response.setHeader("Access-Control-Allow-Origin", "*");
+      response.setHeader("Connection", "keep-alive");
+      response.flushHeaders();
+      try {
+        const workspace = response.locals.workspace;
+        const {
+          message = "",
+          history = [],
+          markdown = "",
+          evidence = {},
+          dataScope = "answer_only",
+          reportType = "basic",
+          threadMessages = [],
+          sourceText = "",
+          pinnedDocIds = [],
+        } = reqBody(request);
+        if (!DATA_SCOPES[dataScope])
+          throw new Error(`알 수 없는 자료 범위입니다: ${dataScope}`);
+        if (!REPORT_TYPES[reportType])
+          throw new Error(`알 수 없는 문서 유형입니다: ${reportType}`);
+
+        const LLMConnector = getLLMProvider({
+          provider: workspace?.chatProvider,
+          model: workspace?.chatModel,
+        });
+        // 이 문서를 만들게 된 채팅 — 마지막 답변만이 아니라 대화 전체(최근 12턴)와 처음 근거.
+        const thread = (Array.isArray(threadMessages) ? threadMessages : [])
+          .filter((m) => m && m.text)
+          .slice(-12)
+          .map(
+            (m) =>
+              `${m.role === "user" ? "사용자" : "답변"}: ${String(m.text).slice(0, 1500)}`
+          )
+          .join("\n");
+        const context = [
+          thread && `[채팅 대화]\n${thread}`,
+          String(sourceText).trim() &&
+            `[초안의 처음 사실 근거(답변)]\n${String(sourceText).slice(0, 6000)}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+
+        const profile = createDraftProfile({
+          dataScope,
+          reportType,
+          guidance: buildGuidance(dataScope, reportType),
+        });
+        const pinnedResult = await loadPinnedDocs(workspace, pinnedDocIds);
+        pinnedNotices(pinnedResult).forEach((e) =>
+          writeResponseChunk(response, e)
+        );
+        for await (const event of runChatTurn({
+          pinned: pinnedResult.docs,
+          workspace,
+          LLMConnector,
+          message,
+          history: Array.isArray(history) ? history : [],
+          markdown: String(markdown || ""),
+          evidence: evidence && typeof evidence === "object" ? evidence : {},
+          asOf: new Date().toISOString().slice(0, 10),
+          context,
+          profile,
+        }))
+          writeResponseChunk(response, event);
+      } catch (e) {
+        console.error("POST /workspace/:slug/draft/chat", e);
+        writeResponseChunk(response, { type: "error", error: e.message });
+      }
+      response.end();
     }
   );
 

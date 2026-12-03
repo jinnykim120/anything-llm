@@ -41,6 +41,7 @@ import {
 } from "./panelConstants";
 import PptSlideCard from "./PptSlideCard";
 import DraftCover from "./DraftCover";
+import DraftChatDock from "./DraftChatDock";
 import { ExtraArchiveDocsRow, ArchiveDocPickerModal } from "./ExtraArchiveDocs";
 
 // [auto-docu 목표 3] 검색 답변 아래에서 열리는 하단 분할 패널.
@@ -74,6 +75,8 @@ export default function DraftPanel({
   initialOutputFormat = null,
   initialPptSourceOverride = null,
   stacked = false,
+  // [문서 초안 — 대화로 고치기] 이 초안을 만들게 된 채팅 대화 전체 [{role, text}]
+  threadMessages = [],
 }) {
   // [auto-docu PPT 생성 Phase 1] 무엇을 만들지부터 고른다 — "doc"(기존 문서
   // 초안 흐름) | "ppt"(새 PPT 흐름). null이면 아직 선택 전(0단계).
@@ -1114,6 +1117,30 @@ export default function DraftPanel({
                 )}
               </>
             )}
+            <DraftChatDock
+              workspace={workspace}
+              markdown={draft.markdown}
+              startTurn={(payload, onEvent) =>
+                Workspace.draftChat(
+                  workspace.slug,
+                  {
+                    ...payload,
+                    dataScope,
+                    reportType,
+                    threadMessages,
+                    sourceText: source.message,
+                  },
+                  onEvent
+                )
+              }
+              onApply={(event) => {
+                setDraft((prev) =>
+                  prev ? { ...prev, markdown: event.markdown } : prev
+                );
+                setActiveBlock(null);
+                setBlockUndoStack([]);
+              }}
+            />
           </div>
         )}
 

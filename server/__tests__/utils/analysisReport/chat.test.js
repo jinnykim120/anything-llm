@@ -265,3 +265,105 @@ describe("runChatTurn", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("runChatTurn with user-pinned internal documents", () => {
+  const asOf = "2026-12-03";
+  const markdown = composeReport({
+    title: "T 분석 보고서",
+    asOf,
+    sections: [{ heading: "1. 이슈 배경", body: "배경 원문" }],
+  });
+
+  it("shows pinned documents to the planner and the writer, and carries them to the next turn", async () => {
+    const llm = fakeLLM([
+      JSON.stringify({
+        reply: "지정한 자료를 반영했습니다.",
+        research: {},
+        edits: [
+          {
+            heading: "사내 연계",
+            action: "add",
+            instruction: "지정 자료의 점포 수를 연결",
+            evidence: "none",
+          },
+        ],
+        updateSummary: false,
+      }),
+      "- 지정 자료에 따르면 점포 수는 4,000개",
+    ]);
+    const events = await collect(
+      runChatTurn({
+        workspace: { slug: "w" },
+        LLMConnector: llm,
+        message: "이 자료를 분석해서 사내 연계에 추가해줘",
+        markdown,
+        asOf,
+        pinned: [
+          {
+            title: "점포 현황 자료",
+            text: "전국 점포 수는 4,000개이다. ".repeat(20),
+          },
+        ],
+      })
+    );
+    expect(llm.calls[0]).toContain("점포 현황 자료"); // 계획 단계에서 지정 자료를 본다
+    expect(llm.calls[1]).toContain("직접 지정한 내부 자료"); // 작성 단계에서 본문을 읽는다
+    expect(llm.calls[1]).toContain("전국 점포 수는 4,000개이다");
+    const done = events.find((e) => e.type === "done");
+    expect(done.evidence.pinned.map((p) => p.title)).toEqual([
+      "점포 현황 자료",
+    ]);
+    expect(parseReport(done.markdown).sections.map((s) => s.heading)).toContain(
+      "2. 사내 연계"
+    );
+
+    // 다음 턴: 다시 지정하지 않아도 앞서 지정한 자료를 근거로 쓴다
+    const llm2 = fakeLLM([
+      JSON.stringify({
+        reply: "수정했습니다.",
+        research: {},
+        edits: [
+          {
+            heading: "사내 연계",
+            action: "rewrite",
+            instruction: "더 간결하게",
+            evidence: "none",
+          },
+        ],
+        updateSummary: false,
+      }),
+      "- 간결한 사내 연계",
+    ]);
+    await collect(
+      runChatTurn({
+        workspace: { slug: "w" },
+        LLMConnector: llm2,
+        message: "더 간결하게",
+        markdown: done.markdown,
+        evidence: done.evidence,
+        asOf,
+      })
+    );
+    expect(llm2.calls[1]).toContain("앞서 지정했던 내부 자료");
+    expect(llm2.calls[1]).toContain("점포 현황 자료");
+  });
+
+  it("keeps the pinned documents even when the turn only answers a question", async () => {
+    const llm = fakeLLM([
+      JSON.stringify({ reply: "이 자료는 점포 현황입니다.", edits: [] }),
+    ]);
+    const events = await collect(
+      runChatTurn({
+        workspace: { slug: "w" },
+        LLMConnector: llm,
+        message: "이 자료 뭐야?",
+        markdown,
+        asOf,
+        pinned: [{ title: "점포 현황 자료", text: "내용" }],
+      })
+    );
+    const done = events.find((e) => e.type === "done");
+    expect(done.unchanged).toBe(true);
+    expect(done.evidence.pinned).toHaveLength(1);
+  });
+});

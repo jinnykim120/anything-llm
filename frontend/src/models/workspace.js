@@ -750,11 +750,75 @@ const Workspace = {
     });
     return { controller: ctrl, done: run };
   },
+  // [정기문서 갱신 — 대화로 고치기] 결과를 채팅으로 이어서 고친다 (SSE).
+  // done 이벤트에는 새 sections·markdown 이 들어 있다.
+  docRegenChat: function (slug, payload, onEvent) {
+    const ctrl = new AbortController();
+    const run = fetchEventSource(
+      `${API_BASE}/workspace/${slug}/doc-regen/chat`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        headers: baseHeaders(),
+        signal: ctrl.signal,
+        openWhenHidden: true,
+        async onopen(response) {
+          if (!response.ok)
+            throw new Error(`요청이 실패했습니다 (${response.status}).`);
+        },
+        async onmessage(msg) {
+          const event = safeJsonParse(msg.data, null);
+          if (event) onEvent(event);
+        },
+        onerror(err) {
+          onEvent({
+            type: "error",
+            error: err.message || "연결이 끊겼습니다.",
+          });
+          ctrl.abort();
+          throw err;
+        },
+      }
+    ).catch((err) => {
+      if (err?.name !== "AbortError")
+        onEvent({ type: "error", error: err.message || "알 수 없는 오류" });
+    });
+    return { controller: ctrl, done: run };
+  },
+  // [문서 초안 — 대화로 고치기] 만들어진 초안을 채팅으로 이어서 고친다 (SSE).
+  // 채팅 전체와 사내 자료 검색(자료 범위가 허용하면 외부 검색)을 근거로 관련된 절만 다시 쓴다.
+  draftChat: function (slug, payload, onEvent) {
+    const ctrl = new AbortController();
+    const run = fetchEventSource(`${API_BASE}/workspace/${slug}/draft/chat`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      headers: baseHeaders(),
+      signal: ctrl.signal,
+      openWhenHidden: true,
+      async onopen(response) {
+        if (!response.ok)
+          throw new Error(`요청이 실패했습니다 (${response.status}).`);
+      },
+      async onmessage(msg) {
+        const event = safeJsonParse(msg.data, null);
+        if (event) onEvent(event);
+      },
+      onerror(err) {
+        onEvent({ type: "error", error: err.message || "연결이 끊겼습니다." });
+        ctrl.abort();
+        throw err;
+      },
+    }).catch((err) => {
+      if (err?.name !== "AbortError")
+        onEvent({ type: "error", error: err.message || "알 수 없는 오류" });
+    });
+    return { controller: ctrl, done: run };
+  },
   // [분석보고서 tool] 대화 한 턴 (SSE) — 요청과 관련된 부분만 조사하고 해당 절만 고쳐 쓴다.
   // 이벤트: {type: "progress"|"done"|"error", ...}. done 에는 reply·markdown·evidence·changed 가 있다.
   analysisReportChat: function (
     slug,
-    { message, history, markdown, evidence, asOf },
+    { message, history, markdown, evidence, asOf, pinnedDocIds },
     onEvent
   ) {
     const ctrl = new AbortController();
@@ -762,7 +826,14 @@ const Workspace = {
       `${API_BASE}/workspace/${slug}/analysis-report/chat`,
       {
         method: "POST",
-        body: JSON.stringify({ message, history, markdown, evidence, asOf }),
+        body: JSON.stringify({
+          message,
+          history,
+          markdown,
+          evidence,
+          asOf,
+          pinnedDocIds,
+        }),
         headers: baseHeaders(),
         signal: ctrl.signal,
         openWhenHidden: true,

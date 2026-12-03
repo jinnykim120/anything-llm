@@ -49,7 +49,8 @@ async function collectInternal({
       console.error("[analysisReport] 사내 검색 실패:", e.message);
       return { contextTexts: [] };
     });
-    (search.contextTexts || []).forEach((text) => {
+    // 검색은 절 확장으로 수십 개를 돌려주므로 관련도 순 앞쪽만 쓴다.
+    (search.contextTexts || []).slice(0, 6).forEach((text) => {
       const key = String(text).slice(0, 120);
       if (!text || seen.has(key)) return;
       seen.add(key);

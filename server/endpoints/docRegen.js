@@ -1,6 +1,8 @@
 // [auto-docu 전사문서작성tool] 정기 문서 갱신 작성.
 //
 //   POST /workspace/:slug/doc-regen/stream           { title, baseDocIds|blankForm, guidanceText }
+//   POST /workspace/:slug/doc-regen/chat             { message, history, title, sections, evidence, guidanceText, pinnedDocIds } SSE
+//        결과를 대화로 이어서 고친다 — 말한 절만 다시 쓰고 "[자료 필요]" 표시도 다시 계산한다.
 //   POST /workspace/:slug/doc-regen/upload-guidance   multipart: file (+ classification JSON)
 //   POST /workspace/:slug/doc-regen/upload-template   multipart: file (+ classification JSON)
 //   POST /workspace/:slug/doc-regen/download-filled-template   { docId, sections }
@@ -46,6 +48,16 @@ const { resolveFolderDocIds } = require("../utils/classification/folderFilter");
 const prisma = require("../utils/prisma");
 const FolderAccess = require("../utils/folderAccess");
 const { PPT_TEMPLATES, generateSlideSpec } = require("./pptDraft");
+const { runChatTurn } = require("../utils/analysisReport/chat");
+const {
+  createDocRegenProfile,
+  mergeBackSections,
+} = require("../utils/docChat/docRegenProfile");
+const {
+  loadPinnedDocs,
+  pinnedNotices,
+} = require("../utils/analysisReport/pinned");
+const { assembleMarkdown } = require("../utils/docRegen");
 
 // [auto-docu PPT 생성 Phase 2] 지정한 문서함 폴더 안의 문서들에서 PPT 근거로
 // 쓸 텍스트를 모은다 — 폴더 전체를 그대로 프롬프트에 넣으면 너무 커지므로
@@ -160,6 +172,78 @@ function docRegenEndpoints(app) {
   // 슬라이드 스펙을 생성한다 — draft.js의 /ppt-draft와 같은 생성 로직
   // (pptDraft.js의 generateSlideSpec)을 재사용하되, 근거 출처만 "채팅 답변"
   // 대신 "지정 폴더의 문서들"로 바꾼다.
+  app.post(
+    "/workspace/:slug/doc-regen/chat",
+    [validatedRequest, flexUserRoleValid([ROLES.all]), validWorkspaceSlug],
+    async (request, response) => {
+      response.setHeader("Cache-Control", "no-cache");
+      response.setHeader("Content-Type", "text/event-stream");
+      response.setHeader("Access-Control-Allow-Origin", "*");
+      response.setHeader("Connection", "keep-alive");
+      response.flushHeaders();
+      try {
+        const workspace = response.locals.workspace;
+        const {
+          message = "",
+          history = [],
+          title = "",
+          sections = [],
+          evidence = {},
+          guidanceText = "",
+          pinnedDocIds = [],
+        } = reqBody(request);
+        const previous = (Array.isArray(sections) ? sections : []).map((x) => ({
+          ...x,
+          title: String(x.title || ""),
+          content: String(x.content || ""),
+        }));
+        const markdown = assembleMarkdown({
+          title: String(title || "문서"),
+          sections: previous,
+        });
+        const LLMConnector = getLLMProvider({
+          provider: workspace?.chatProvider,
+          model: workspace?.chatModel,
+        });
+        const pinnedResult = await loadPinnedDocs(workspace, pinnedDocIds);
+        pinnedNotices(pinnedResult).forEach((e) =>
+          writeResponseChunk(response, e)
+        );
+        for await (const event of runChatTurn({
+          pinned: pinnedResult.docs,
+          workspace,
+          LLMConnector,
+          message,
+          history: Array.isArray(history) ? history : [],
+          markdown,
+          evidence: evidence && typeof evidence === "object" ? evidence : {},
+          asOf: new Date().toISOString().slice(0, 10),
+          context: String(guidanceText).trim()
+            ? `[올해 기준/가이던스]\n${String(guidanceText).slice(0, 8000)}`
+            : "",
+          profile: createDocRegenProfile(),
+        })) {
+          if (event.type === "done" && !event.unchanged) {
+            const merged = mergeBackSections({
+              markdown: event.markdown,
+              previous,
+            });
+            event.sections = merged.sections;
+            event.markdown = assembleMarkdown({
+              title: merged.title || String(title || "문서"),
+              sections: merged.sections,
+            });
+          }
+          writeResponseChunk(response, event);
+        }
+      } catch (e) {
+        console.error("POST /workspace/:slug/doc-regen/chat", e);
+        writeResponseChunk(response, { type: "error", error: e.message });
+      }
+      response.end();
+    }
+  );
+
   app.post(
     "/workspace/:slug/doc-regen/ppt-draft",
     [validatedRequest, flexUserRoleValid([ROLES.all]), validWorkspaceSlug],

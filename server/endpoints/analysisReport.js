@@ -23,6 +23,10 @@ const { getLLMProvider } = require("../utils/helpers");
 const { writeResponseChunk } = require("../utils/helpers/chat/responses");
 const { runAnalysisReport } = require("../utils/analysisReport");
 const { runChatTurn } = require("../utils/analysisReport/chat");
+const {
+  loadPinnedDocs,
+  pinnedNotices,
+} = require("../utils/analysisReport/pinned");
 const { generateSlideSpec } = require("./pptDraft");
 
 const STORAGE = process.env.STORAGE_DIR
@@ -103,6 +107,7 @@ function analysisReportEndpoints(app) {
           markdown = "",
           evidence = {},
           asOf = "",
+          pinnedDocIds = [],
         } = reqBody(request);
         const workspace = response.locals.workspace;
         const LLMConnector = getLLMProvider({
@@ -110,7 +115,13 @@ function analysisReportEndpoints(app) {
           model: workspace?.chatModel,
         });
         const today = new Date().toISOString().slice(0, 10);
+        // 사용자가 직접 지정한 내부 자료
+        const pinnedResult = await loadPinnedDocs(workspace, pinnedDocIds);
+        pinnedNotices(pinnedResult).forEach((e) =>
+          writeResponseChunk(response, e)
+        );
         for await (const event of runChatTurn({
+          pinned: pinnedResult.docs,
           workspace,
           LLMConnector,
           message,
@@ -213,12 +224,10 @@ function analysisReportEndpoints(app) {
           return response
             .status(404)
             .json({ success: false, error: "찾을 수 없습니다." });
-        response
-          .status(200)
-          .json({
-            success: true,
-            session: JSON.parse(fs.readFileSync(file, "utf8")),
-          });
+        response.status(200).json({
+          success: true,
+          session: JSON.parse(fs.readFileSync(file, "utf8")),
+        });
       } catch (e) {
         response.status(400).json({ success: false, error: e.message });
       }
