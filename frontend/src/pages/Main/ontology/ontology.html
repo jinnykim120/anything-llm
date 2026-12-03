@@ -1,0 +1,565 @@
+<section class="section-card">
+      <div class="report-header">
+        <div>
+          <span class="eyebrow">Executive Architecture &amp; Knowledge Map</span>
+          <h1 class="report-title">NEXUS Data Ontology</h1>
+          <p class="report-subtitle">NEXUS를 중심으로 한 전사 지식 자산화 및 데이터 연결 맵</p>
+        </div>
+        <div class="header-kpi-row">
+          <div class="kpi-chip">
+            <div class="k-label">중앙 코어 허브</div>
+            <div class="k-val">NEXUS API · RAG</div>
+          </div>
+          <div class="kpi-chip">
+            <div class="k-label">연계 도메인 시스템</div>
+            <div class="k-val">3개 가동 + 확장 슬롯</div>
+          </div>
+          <div class="kpi-chip">
+            <div class="k-label">데이터 흐름 구조</div>
+            <div class="k-val">조회 ↔ 재적재 순환 ↺</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 핵심 구성 1: 한 장짜리 핵심 개념도 (1120x680 정밀 Hub-and-Spoke 도식)  -->
+    <!-- ===================================================================== -->
+    <section class="section-card">
+      <div class="sec-head">
+        <div>
+          <span class="sec-tag">01 · Entity-Relationship &amp; Hub-and-Spoke Diagram</span>
+          <h2 class="sec-title">NEXUS 중심 전사 온톨로지 및 데이터 순환 개념도</h2>
+        </div>
+        <!-- 임원 발표용 흐름 강조 필터 -->
+        <div class="filter-bar no-print" id="diagram-filters">
+          <button type="button" class="fbtn active" data-filter="all">전체 보기</button>
+          <button type="button" class="fbtn" data-filter="out">데이터 조회(Out) 강조</button>
+          <button type="button" class="fbtn" data-filter="in">지식 재적재 순환(In) 강조</button>
+          <button type="button" class="fbtn" data-filter="entity">엔티티 관계 보기</button>
+        </div>
+      </div>
+
+      <div class="diagram-scroll-wrap">
+        <div class="ontology-stage" id="ontology-stage" data-filter="all">
+
+          <!-- 정밀 1120x680 인라인 SVG 그래픽 (동심원 궤도 + 곡선 화살표 + 애니메이션 입자 + 엔티티 점선) -->
+          <svg class="stage-svg" viewBox="0 0 1120 680" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <!-- 화살표 마커 -->
+              <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0 1 L10 5 L0 9 Z" fill="#2563eb"></path>
+              </marker>
+              <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0 1 L10 5 L0 9 Z" fill="#4f46e5"></path>
+              </marker>
+              <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0 1 L10 5 L0 9 Z" fill="#e11d48"></path>
+              </marker>
+              <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0 1 L10 5 L0 9 Z" fill="#059669"></path>
+              </marker>
+              <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0 1 L10 5 L0 9 Z" fill="#64748b"></path>
+              </marker>
+              <!-- 입자 발광 필터 -->
+              <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+                <feGaussianBlur stdDeviation="2.5" result="blur"></feGaussianBlur>
+                <feMerge>
+                  <feMergeNode in="blur"></feMergeNode>
+                  <feMergeNode in="SourceGraphic"></feMergeNode>
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- 2겹 동심원 온톨로지 생태계 궤도 -->
+            <circle cx="560" cy="340" r="295" fill="none" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="6 8" opacity="0.7" class="orbit-outer"></circle>
+            <circle cx="560" cy="340" r="195" fill="none" stroke="#93c5fd" stroke-width="1.5" stroke-dasharray="4 6" opacity="0.65" class="orbit-inner"></circle>
+            <circle cx="560" cy="340" r="142" fill="rgba(59,130,246,0.04)" stroke="rgba(59,130,246,0.18)" stroke-width="1"></circle>
+
+            <!-- 특수 관계선: INSIDE-INSIGHT ↔ Regulation Watch (상단 단순 링크) -->
+            <g class="edge-group">
+              <path d="M 372 130 Q 560 72 748 130" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr-slate)"></path>
+              <path d="M 748 130 Q 560 72 372 130" fill="none" stroke="transparent" marker-end="url(#arr-slate)"></path>
+            </g>
+
+            <!-- [1] NEXUS ↔ INSIDE-INSIGHT (좌상단 블루) -->
+            <!-- Out: NEXUS -> INSIDE-INSIGHT (조회) -->
+            <g class="edge-group edge-out">
+              <path id="p-ins-out" d="M 455 258 Q 415 200 370 185" fill="none" stroke="#2563eb" stroke-width="2.6" marker-end="url(#arr-blue)"></path>
+              <circle r="4.5" fill="#60a5fa" filter="url(#glow)">
+                <animateMotion dur="2.6s" repeatCount="indefinite"><mpath href="#p-ins-out"></mpath></animateMotion>
+              </circle>
+            </g>
+            <!-- In: INSIDE-INSIGHT -> NEXUS (재적재) -->
+            <g class="edge-group edge-in">
+              <path id="p-ins-in" d="M 332 232 Q 368 278 432 302" fill="none" stroke="#1d4ed8" stroke-width="2.6" stroke-dasharray="6 4" marker-end="url(#arr-blue)"></path>
+              <circle r="4.5" fill="#2563eb" filter="url(#glow)">
+                <animateMotion dur="2.9s" repeatCount="indefinite"><mpath href="#p-ins-in"></mpath></animateMotion>
+              </circle>
+            </g>
+
+            <!-- [2] NEXUS ↔ Regulation Watch (우상단 인디고) -->
+            <!-- Out: NEXUS -> Regulation Watch (대조) -->
+            <g class="edge-group edge-out">
+              <path id="p-reg-out" d="M 665 258 Q 705 200 750 185" fill="none" stroke="#4f46e5" stroke-width="2.6" marker-end="url(#arr-indigo)"></path>
+              <circle r="4.5" fill="#818cf8" filter="url(#glow)">
+                <animateMotion dur="2.7s" repeatCount="indefinite"><mpath href="#p-reg-out"></mpath></animateMotion>
+              </circle>
+            </g>
+            <!-- In: Regulation Watch -> NEXUS (자동적재) -->
+            <g class="edge-group edge-in">
+              <path id="p-reg-in" d="M 788 232 Q 752 278 688 302" fill="none" stroke="#3730a3" stroke-width="2.6" stroke-dasharray="6 4" marker-end="url(#arr-indigo)"></path>
+              <circle r="4.5" fill="#4f46e5" filter="url(#glow)">
+                <animateMotion dur="3.0s" repeatCount="indefinite"><mpath href="#p-reg-in"></mpath></animateMotion>
+              </circle>
+            </g>
+
+            <!-- [3] NEXUS ↔ Risk Management Hub (좌하단 로즈) -->
+            <!-- Out: NEXUS -> Risk Hub (검색망/사례 조회) -->
+            <g class="edge-group edge-out">
+              <path id="p-risk-out" d="M 432 378 Q 368 402 332 446" fill="none" stroke="#e11d48" stroke-width="2.6" marker-end="url(#arr-rose)"></path>
+              <circle r="4.5" fill="#fb7185" filter="url(#glow)">
+                <animateMotion dur="2.6s" repeatCount="indefinite"><mpath href="#p-risk-out"></mpath></animateMotion>
+              </circle>
+            </g>
+            <!-- In: Risk Hub -> NEXUS (잠금폴더/사례 축적) -->
+            <g class="edge-group edge-in">
+              <path id="p-risk-in" d="M 370 495 Q 415 480 455 422" fill="none" stroke="#be123c" stroke-width="2.6" stroke-dasharray="6 4" marker-end="url(#arr-rose)"></path>
+              <circle r="4.5" fill="#e11d48" filter="url(#glow)">
+                <animateMotion dur="2.8s" repeatCount="indefinite"><mpath href="#p-risk-in"></mpath></animateMotion>
+              </circle>
+            </g>
+
+            <!-- [4] NEXUS ↔ Future Extended Systems (우하단 에메랄드) -->
+            <!-- Out: NEXUS -> Future (API 공유) -->
+            <g class="edge-group edge-out">
+              <path id="p-fut-out" d="M 688 378 Q 752 402 788 446" fill="none" stroke="#059669" stroke-width="2.4" stroke-dasharray="5 5" marker-end="url(#arr-emerald)"></path>
+              <circle r="4" fill="#34d399" filter="url(#glow)">
+                <animateMotion dur="3.2s" repeatCount="indefinite"><mpath href="#p-fut-out"></mpath></animateMotion>
+              </circle>
+            </g>
+            <!-- In: Future -> NEXUS (신규 지식 환류) -->
+            <g class="edge-group edge-in">
+              <path id="p-fut-in" d="M 750 495 Q 705 480 665 422" fill="none" stroke="#047857" stroke-width="2.4" stroke-dasharray="5 5" marker-end="url(#arr-emerald)"></path>
+              <circle r="4" fill="#10b981" filter="url(#glow)">
+                <animateMotion dur="3.4s" repeatCount="indefinite"><mpath href="#p-fut-in"></mpath></animateMotion>
+              </circle>
+            </g>
+
+            <!-- 외곽 온톨로지 엔티티 연결 점선 -->
+            <g class="edge-group edge-entity" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3 3">
+              <!-- INSIDE-INSIGHT 엔티티 선 -->
+              <line x1="170" y1="82" x2="128" y2="38"></line>
+              <line x1="280" y1="82" x2="295" y2="38"></line>
+              <line x1="104" y1="160" x2="54" y2="160"></line>
+              <!-- Regulation Watch 엔티티 선 -->
+              <line x1="840" y1="82" x2="825" y2="38"></line>
+              <line x1="955" y1="82" x2="990" y2="38"></line>
+              <line x1="1016" y1="160" x2="1064" y2="160"></line>
+              <!-- Risk Hub 엔티티 선 -->
+              <line x1="104" y1="520" x2="54" y2="520"></line>
+              <line x1="170" y1="596" x2="128" y2="642"></line>
+              <line x1="285" y1="596" x2="300" y2="642"></line>
+              <!-- Future Systems 엔티티 선 -->
+              <line x1="1016" y1="520" x2="1064" y2="520"></line>
+              <line x1="840" y1="596" x2="825" y2="642"></line>
+              <line x1="955" y1="596" x2="990" y2="642"></line>
+            </g>
+          </svg>
+
+          <!-- ============================================================= -->
+          <!-- 중앙 코어 허브 노드: NEXUS                                      -->
+          <!-- ============================================================= -->
+          <div class="hub-node" data-system="nexus" role="button" tabindex="0">
+            <div class="hub-icon-ring">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2">
+                <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+              </svg>
+            </div>
+            <div class="hub-title">NEXUS</div>
+            <div class="hub-sub">Central Knowledge Hub</div>
+            <div class="hub-badges">
+              <span class="hub-badge">① 문서 청킹·임베딩</span>
+              <span class="hub-badge">② RAG 채팅 검색</span>
+              <span class="hub-badge">③ 보고서·통계 생성</span>
+              <span class="hub-badge loop">④ 아카이브 재저장 ↺</span>
+            </div>
+          </div>
+
+          <!-- ============================================================= -->
+          <!-- 주변 4개 Spoke 시스템 노드                                      -->
+          <!-- ============================================================= -->
+          <!-- 1) 좌상단: INSIDE-INSIGHT -->
+          <div class="spoke-node" id="node-insight" data-system="insight" role="button" tabindex="0">
+            <div class="spoke-head">
+              <div class="spoke-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2">
+                  <path d="M9 18h6"></path><path d="M10 22h4"></path>
+                  <path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>
+                </svg>
+              </div>
+              <div>
+                <div class="spoke-cat">Decision Intelligence</div>
+                <div class="spoke-name">INSIDE-INSIGHT</div>
+              </div>
+            </div>
+            <div class="spoke-body">
+              <div class="spoke-desc">사회 이슈 뉴스와 NEXUS 당사 자료를 교차 분석해 사업 연관성·기회·Next Step 도출</div>
+              <span class="spoke-cta">클릭하여 순환 구조 보기 →</span>
+            </div>
+          </div>
+
+          <!-- 2) 우상단: NEXUS Regulation Watch -->
+          <div class="spoke-node" id="node-regwatch" data-system="regwatch" role="button" tabindex="0">
+            <div class="spoke-head">
+              <div class="spoke-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2">
+                  <path d="M12 3v18"></path><path d="M5 7h14"></path>
+                  <path d="M5 7l-2 7h4l-2-7z"></path><path d="M19 7l-2 7h4l-2-7z"></path>
+                </svg>
+              </div>
+              <div>
+                <div class="spoke-cat">Legal &amp; Legislative Watch</div>
+                <div class="spoke-name">NEXUS Regulation Watch</div>
+              </div>
+            </div>
+            <div class="spoke-body">
+              <div class="spoke-desc">매일 14시 법령 60종·국회 입법 자동 수집 및 NEXUS 사내 규정·계약서 대조 점검</div>
+              <span class="spoke-cta">클릭하여 순환 구조 보기 →</span>
+            </div>
+          </div>
+
+          <!-- 3) 좌하단: Risk Management Insight Hub -->
+          <div class="spoke-node" id="node-risk" data-system="risk" role="button" tabindex="0">
+            <div class="spoke-head">
+              <div class="spoke-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                  <path d="M12 8v4"></path><path d="M12 16h.01"></path>
+                </svg>
+              </div>
+              <div>
+                <div class="spoke-cat">Risk Lifecycle &amp; Ontology</div>
+                <div class="spoke-name">Risk Management Insight Hub</div>
+              </div>
+            </div>
+            <div class="spoke-body">
+              <div class="spoke-desc">Sensing → 사건 대응(4단계 위해도) → 잠금폴더 보관 → 온톨로지 재활용 통합 순환</div>
+              <span class="spoke-cta">클릭하여 순환 구조 보기 →</span>
+            </div>
+          </div>
+
+          <!-- 4) 우하단: Future Extended Systems (+) -->
+          <div class="spoke-node" id="node-future" data-system="future" role="button" tabindex="0">
+            <div class="spoke-head">
+              <div class="spoke-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <line x1="12" y1="8" x2="12" y2="16"></line>
+                  <line x1="8" y1="12" x2="16" y2="12"></line>
+                </svg>
+              </div>
+              <div>
+                <div class="spoke-cat">Plug-in API Ecosystem</div>
+                <div class="spoke-name">Future Extended Systems (+)</div>
+              </div>
+            </div>
+            <div class="spoke-body">
+              <div class="spoke-desc">API 기반 신규 업무 시스템 확장 슬롯 (영업·R&amp;D·HR·재무 등 중복 개발 없이 즉시 연결)</div>
+              <span class="spoke-cta">클릭하여 확장 구조 보기 →</span>
+            </div>
+          </div>
+
+          <!-- ============================================================= -->
+          <!-- 화살표 위 알약(Pill) 라벨 (편집 가능)                           -->
+          <!-- ============================================================= -->
+          <!-- 특수 관계선 라벨 -->
+          <div class="flow-label lbl-slate" style="left:560px; top:94px;">별도 운영 · 단순 링크(Link) 연결</div>
+
+          <!-- INSIDE-INSIGHT 라벨 -->
+          <div class="flow-label lbl-blue label-out" style="left:444px; top:198px;">사내자료 API 조회</div>
+          <div class="flow-label lbl-blue label-in" style="left:338px; top:284px;">인사이트·분석 재적재 ↺</div>
+
+          <!-- Regulation Watch 라벨 -->
+          <div class="flow-label lbl-indigo label-out" style="left:678px; top:198px;">사내규정·계약서 대조</div>
+          <div class="flow-label lbl-indigo label-in" style="left:786px; top:284px;">법령·법안 자동적재(법규폴더) ↺</div>
+
+          <!-- Risk Hub 라벨 -->
+          <div class="flow-label lbl-rose label-out" style="left:328px; top:396px;">검색망·과거사례·규정 조회</div>
+          <div class="flow-label lbl-rose label-in" style="left:452px; top:486px;">사건원본(잠금폴더)·사례 축적 ↺</div>
+
+          <!-- Future Systems 라벨 -->
+          <div class="flow-label lbl-emerald label-out" style="left:784px; top:396px;">분석·검색 API 공유</div>
+          <div class="flow-label lbl-emerald label-in" style="left:674px; top:486px;">신규 도메인 지식 환류 ↺</div>
+
+          <!-- ============================================================= -->
+          <!-- 외곽 온톨로지 엔티티(Entity) 미니 노드 12개                     -->
+          <!-- ============================================================= -->
+          <!-- INSIDE-INSIGHT 주변 -->
+          <div class="entity-pill ep-blue" style="left:128px; top:38px;">사회 이슈·뉴스</div>
+          <div class="entity-pill ep-blue" style="left:295px; top:38px;">당사 사업·기회</div>
+          <div class="entity-pill ep-blue" style="left:52px;  top:160px;">Next Step</div>
+
+          <!-- Regulation Watch 주변 -->
+          <div class="entity-pill ep-indigo" style="left:825px; top:38px;">법령 60종·개정</div>
+          <div class="entity-pill ep-indigo" style="left:992px; top:38px;">국회 법안·의원실</div>
+          <div class="entity-pill ep-indigo" style="left:1058px; top:160px;">취업규칙·계약서</div>
+
+          <!-- Risk Hub 주변 -->
+          <div class="entity-pill ep-rose" style="left:54px;  top:520px;">기관 발표·신고서</div>
+          <div class="entity-pill ep-rose" style="left:128px; top:642px;">사건·위해도 4단계</div>
+          <div class="entity-pill ep-rose" style="left:300px; top:642px;">유사사례·규정</div>
+
+          <!-- Future Systems 주변 -->
+          <div class="entity-pill ep-emerald" style="left:1058px; top:520px;">표준 REST API</div>
+          <div class="entity-pill ep-emerald" style="left:825px;  top:642px;">공통 RAG 엔진</div>
+          <div class="entity-pill ep-emerald" style="left:992px;  top:642px;">전사 지식 자산화</div>
+
+        </div>
+      </div>
+
+      <div class="diagram-legend">
+        <div class="legend-items">
+          <span class="legend-item"><span class="l-line" style="background:#2563eb;"></span>실선 화살표: NEXUS 자료 조회 / 참조 (Out)</span>
+          <span class="legend-item"><span class="l-dash" style="border-color:#1d4ed8;"></span>점선 화살표: 산출물·이력 NEXUS 재적재 (In ↺)</span>
+          <span class="legend-item"><span class="l-dash" style="border-color:#94a3b8;"></span>회색 점선: 별도 운영 (단순 링크)</span>
+        </div>
+        <span style="font-weight:700; color:#1e3a8a;">💡 각 시스템 카드를 클릭하면 상세 순환 도식 팝업이 열립니다.</span>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 핵심 구성 2: System Landscape 4계층 파이프라인 & 지식 순환 플라이휠     -->
+    <!-- ===================================================================== -->
+    <section class="section-card">
+      <div class="sec-head">
+        <div>
+          <span class="sec-tag">02 · System Landscape Visual Pipeline</span>
+          <h2 class="sec-title">시스템 간 데이터 흐름 및 지식 복리 순환 아키텍처</h2>
+        </div>
+        <span style="font-size:12px; font-weight:700; color:#475569; background:#f1f5f9; padding:5px 12px; border-radius:999px;">
+          4-Layer Architecture + Knowledge Flywheel Loop
+        </span>
+      </div>
+
+      <div class="pipeline-wrap">
+        <div class="pipeline-stage">
+          <div class="pipeline-grid">
+
+            <!-- 계층 1: 외부·현업 데이터 원천 -->
+            <div class="pipe-col">
+              <div class="pipe-col-head">
+                <span>① 외부·현업 데이터 원천</span>
+                <span style="font-size:10px; opacity:0.8;">INPUT</span>
+              </div>
+              <div class="pipe-col-body">
+                <div class="pipe-box">
+                  <div class="pipe-box-title"><span class="p-dot" style="background:#2563eb;"></span><span>사회 이슈 뉴스</span></div>
+                  <div class="pipe-box-desc">시장·사회 주요 트렌드 및 언론 기사 실시간 탐색</div>
+                </div>
+                <div class="pipe-box">
+                  <div class="pipe-box-title"><span class="p-dot" style="background:#4f46e5;"></span><span>국가법령정보센터</span></div>
+                  <div class="pipe-box-desc">매일 14시 당사 관련 법령 60종(현행·시행예정) 수집</div>
+                </div>
+                <div class="pipe-box">
+                  <div class="pipe-box-title"><span class="p-dot" style="background:#6366f1;"></span><span>열린국회정보·의원실</span></div>
+                  <div class="pipe-box-desc">발의 법안, 의원실·보좌진 이력, Today 국회 일정</div>
+                </div>
+                <div class="pipe-box">
+                  <div class="pipe-box-title"><span class="p-dot" style="background:#e11d48;"></span><span>기관 발표·신고서·사내문서</span></div>
+                  <div class="pipe-box-desc">규제기관 발표, 현업 사건 신고서, 사내 규정·계약서</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 화살표 1→2 -->
+            <div class="pipe-arrow-col">
+              <svg width="36" height="36" viewBox="0 0 36 36">
+                <path d="M4 18 H26 M20 11 L28 18 L20 25" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+
+            <!-- 계층 2: 도메인 특화 시스템 -->
+            <div class="pipe-col">
+              <div class="pipe-col-head">
+                <span>② 도메인 특화 시스템</span>
+                <span style="font-size:10px; opacity:0.8;">SPOKES</span>
+              </div>
+              <div class="pipe-col-body">
+                <div class="pipe-box" style="border-left:3px solid #2563eb;">
+                  <div class="pipe-box-title">INSIDE-INSIGHT</div>
+                  <div class="pipe-box-desc">이슈 개괄·수치, 사업 연관성, 기회 접점 및 Next Step</div>
+                </div>
+                <div class="pipe-box" style="border-left:3px solid #4f46e5;">
+                  <div class="pipe-box-title">NEXUS Regulation Watch</div>
+                  <div class="pipe-box-desc">자동 수집·사내문서 대조·수정제안·이상 시 롤백</div>
+                </div>
+                <div class="pipe-box" style="border-left:3px solid #e11d48;">
+                  <div class="pipe-box-title">Risk Management Hub</div>
+                  <div class="pipe-box-desc">Sensing → Incident Response → Archive·Ontology</div>
+                </div>
+                <div class="pipe-box" style="border-left:3px dashed #059669; background:#f8fffc;">
+                  <div class="pipe-box-title">향후 확장 시스템 (+)</div>
+                  <div class="pipe-box-desc">영업·R&amp;D·HR·재무 등 API 플러그인 즉시 연결</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 화살표 2↔3 (양방향 API) -->
+            <div class="pipe-arrow-col">
+              <svg width="38" height="48" viewBox="0 0 38 48">
+                <path d="M4 16 H30 M24 10 L32 16 L24 22" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M34 32 H8 M14 26 L6 32 L14 38" fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+
+            <!-- 계층 3: NEXUS 중앙 지식 허브 -->
+            <div class="pipe-col core-col">
+              <div class="pipe-col-head">
+                <span>③ NEXUS 중앙 지식 허브</span>
+                <span style="font-size:10px; opacity:0.9;">CORE API</span>
+              </div>
+              <div class="pipe-col-body">
+                <div class="pipe-box" style="border-color:#93c5fd;">
+                  <div class="pipe-box-title">표준 API 게이트웨이</div>
+                  <div class="pipe-box-desc">전사 업무 시스템의 자료 요청·저장·재활용 단일 접점</div>
+                </div>
+                <div class="pipe-box" style="border-color:#93c5fd;">
+                  <div class="pipe-box-title">파싱 · 청킹 · 임베딩 엔진</div>
+                  <div class="pipe-box-desc">문서 자동 분할 및 의미 벡터화로 고정밀 검색망 구축</div>
+                </div>
+                <div class="pipe-box" style="border-color:#93c5fd;">
+                  <div class="pipe-box-title">RAG 채팅 &amp; 산출물 생성</div>
+                  <div class="pipe-box-desc">노트북LM 유사 채팅 검색, 보고서·파이썬 통계(HTML/DOCX/PPT)</div>
+                </div>
+                <div class="pipe-box" style="border-color:#93c5fd; background:#eff6ff;">
+                  <div class="pipe-box-title">통합 아카이브 &amp; 관계 기록</div>
+                  <div class="pipe-box-desc">일반 폴더 / 법규·입법 폴더 / 리스크 잠금 폴더 보안 보관</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 화살표 3→4 -->
+            <div class="pipe-arrow-col">
+              <svg width="36" height="36" viewBox="0 0 36 36">
+                <path d="M4 18 H26 M20 11 L28 18 L20 25" fill="none" stroke="#059669" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+
+            <!-- 계층 4: 의사결정·거버넌스 -->
+            <div class="pipe-col gov-col">
+              <div class="pipe-col-head">
+                <span>④ 의사결정·거버넌스</span>
+                <span style="font-size:10px; opacity:0.85;">OUTPUT</span>
+              </div>
+              <div class="pipe-col-body">
+                <div class="pipe-box">
+                  <div class="pipe-box-title">AI 초안 자동 생성</div>
+                  <div class="pipe-box-desc">인사이트, 법령 수정안, 위해도·언론메시지 초안 제시</div>
+                </div>
+                <div class="pipe-box" style="background:#fffbeb; border-color:#fde68a;">
+                  <div class="pipe-box-title" style="color:#92400e;">담당자·법무 검토/확정</div>
+                  <div class="pipe-box-desc" style="color:#78350f;">Human-in-the-loop 원칙에 따라 최종 편집 및 승인</div>
+                </div>
+                <div class="pipe-box">
+                  <div class="pipe-box-title">현업 대응 &amp; 경영 보고</div>
+                  <div class="pipe-box-desc">의사결정, 규정 보완, 리스크 단계별 Action Item 실행</div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- 하단 대형 순환 피드백 화살표 (Knowledge Flywheel Loop) -->
+          <div class="flywheel-box">
+            <svg width="1120" height="72" viewBox="0 0 1120 72" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="flyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#1e3a8a"></stop>
+                  <stop offset="50%" stop-color="#2563eb"></stop>
+                  <stop offset="100%" stop-color="#059669"></stop>
+                </linearGradient>
+                <marker id="arr-fly" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                  <path d="M0 1 L10 5 L0 9 Z" fill="#1e3a8a"></path>
+                </marker>
+              </defs>
+              <!-- 우측 ④에서 내려와 중앙 ③ NEXUS로 되돌아가는 굵은 순환 화살표 -->
+              <path d="M 1010 4 L 1010 42 Q 1010 56 994 56 L 718 56 Q 702 56 702 42 L 702 10" fill="none" stroke="url(#flyGrad)" stroke-width="4" marker-end="url(#arr-fly)"></path>
+              <!-- 중앙 ③에서 좌측 ②로 재활용 확산 표시 -->
+              <path d="M 702 56 L 414 56 Q 398 56 398 42 L 398 10" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#arr-fly)"></path>
+              <!-- 중앙 안내 배지 -->
+              <rect x="442" y="39" width="526" height="30" rx="15" fill="#0f172a"></rect>
+              <text x="705" y="59" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" font-family="Pretendard, Noto Sans KR, sans-serif">
+                ↺ Knowledge Flywheel: 확정 보고서·인사이트·법령비교표·종결사건 → NEXUS 자동 환류 및 재활용
+              </text>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 핵심 구성 4: 하단 시스템 랜드스케이프 & 기능·거버넌스 요약 표           -->
+    <!-- ===================================================================== -->
+    
+<div class="modal-backdrop no-print" id="detail-modal" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <!-- 빠른 전환 탭 -->
+      <div class="modal-tabs" id="modal-tabs">
+        <button type="button" class="mtab" data-tab="nexus">NEXUS (Core)</button>
+        <button type="button" class="mtab" data-tab="insight">INSIDE-INSIGHT</button>
+        <button type="button" class="mtab" data-tab="regwatch">Regulation Watch</button>
+        <button type="button" class="mtab" data-tab="risk">Risk Management Hub</button>
+        <button type="button" class="mtab" data-tab="future">Future Systems (+)</button>
+      </div>
+
+      <!-- 모달 헤더 -->
+      <div class="modal-head" id="modal-head">
+        <div>
+          <div id="modal-badge" style="font-size:11px; font-weight:800; letter-spacing:0.8px; opacity:0.85; text-transform:uppercase; margin-bottom:4px;"></div>
+          <h2 id="modal-title" style="font-size:22px; font-weight:800; line-height:1.2;"></h2>
+          <p id="modal-sub" style="font-size:13px; opacity:0.9; margin-top:4px;"></p>
+        </div>
+        <button type="button" class="modal-close" id="btn-modal-close" aria-label="닫기">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 모달 본문 -->
+      <div class="modal-body">
+        <!-- 1) 시각적 SVG 4단계 순환 플로우 다이어그램 -->
+        <div>
+          <div class="m-sec-title">01 · NEXUS 연계 4단계 데이터 순환 도식 (Circular Flow)</div>
+          <div class="modal-svg-box" id="modal-svg-container"></div>
+        </div>
+
+        <!-- 2) 시스템 개요 -->
+        <div>
+          <div class="m-sec-title">02 · 시스템 개요 및 NEXUS와의 유기적 관계</div>
+          <div class="modal-overview-box" id="modal-overview"></div>
+        </div>
+
+        <!-- 3) 상세 작동 방식 및 주요 기능 -->
+        <div>
+          <div class="m-sec-title">03 · 상세 작동 방식 및 주요 기능</div>
+          <ul class="modal-feat-list" id="modal-features"></ul>
+        </div>
+
+        <!-- 4) 거버넌스 및 통제 기준 -->
+        <div>
+          <div class="m-sec-title" style="color:#b45309;">04 · 연동 방식 및 거버넌스 / 안전장치</div>
+          <div class="modal-gov-box" id="modal-governance"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span>시스템 카드를 누르거나 위쪽 탭으로 다른 시스템의 순환 구조를 볼 수 있습니다.</span>
+        <button type="button" class="tbtn tbtn-primary" id="btn-modal-close-2">창 닫기</button>
+      </div>
+    </div>
+  </div>

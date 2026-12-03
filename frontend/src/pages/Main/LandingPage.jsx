@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import useLogo from "@/hooks/useLogo";
 import Workspace from "@/models/workspace";
 import paths from "@/utils/paths";
+import OntologySection from "./OntologySection";
 
 const ARCHIVE_SLUG = "archive-full";
 
@@ -492,6 +493,28 @@ export default function LandingPage() {
                 </p>
               </article>
             ))}
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="ecosystem"
+        className="relative z-10 border-t border-slate-200/80 light:border-slate-200/80 dark:border-zinc-800"
+      >
+        <div className="mx-auto w-full max-w-7xl px-6 py-14 lg:px-10 lg:py-20">
+          <p className="text-sm font-semibold text-blue-600 dark:text-blue-500">
+            Ecosystem
+          </p>
+          <h2 className="mt-3 text-2xl font-semibold tracking-[-0.03em] text-slate-950 light:text-slate-950 dark:text-white">
+            NEXUS 생태계와 데이터 온톨로지
+          </h2>
+          <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-600 light:text-slate-600 dark:text-zinc-400">
+            NEXUS를 중심으로 인사이트·규제·리스크 시스템이 자료를 조회하고,
+            만들어진 결과를 다시 NEXUS에 쌓아 다음 작업의 근거로 씁니다. 시스템
+            카드를 누르면 4단계 순환 구조를 볼 수 있습니다.
+          </p>
+          <div className="mt-8">
+            <OntologySection />
           </div>
         </div>
       </section>
