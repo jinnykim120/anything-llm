@@ -818,7 +818,16 @@ const Workspace = {
   // 이벤트: {type: "progress"|"done"|"error", ...}. done 에는 reply·markdown·evidence·changed 가 있다.
   analysisReportChat: function (
     slug,
-    { message, history, markdown, evidence, asOf, pinnedDocIds, uploadedDocs },
+    {
+      message,
+      history,
+      markdown,
+      evidence,
+      asOf,
+      pinnedDocIds,
+      uploadedDocs,
+      statsMode,
+    },
     onEvent
   ) {
     const ctrl = new AbortController();
@@ -834,6 +843,7 @@ const Workspace = {
           asOf,
           pinnedDocIds,
           uploadedDocs,
+          statsMode,
         }),
         headers: baseHeaders(),
         signal: ctrl.signal,

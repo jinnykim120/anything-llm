@@ -31,6 +31,7 @@ import useChatUploads, {
 import { ArchiveDocPickerModal } from "@/components/WorkspaceChat/ChatContainer/DraftPanel/ExtraArchiveDocs";
 import Workspace from "@/models/workspace";
 import showToast from "@/utils/toast";
+import StatsChoiceCard from "./StatsChoiceCard";
 import { buildReportHtml } from "./reportHtml";
 import {
   documentToHtml,
@@ -176,37 +177,26 @@ export default function AnalysisReport() {
     });
   }
 
-  function send(text) {
-    const message = (text ?? input).trim();
-    if (!message || running) return;
-    const history = messages
-      .filter((m) => m.text && !m.error)
+  const historyOf = (list) =>
+    list
+      .filter((m) => m.text && !m.error && !m.choice)
       .map((m) => ({
         role: m.role,
         text: m.pinned?.length
           ? `${m.text} (지정 자료: ${m.pinned.join(", ")})`
           : m.text,
       }));
+
+  /**
+   * 서버에 한 턴을 보낸다.
+   * keep: 화면에 이미 있는 대화 앞부분(이 뒤에 새 답변 말풍선을 붙인다)
+   * statsMode: 통계 분석을 함께 할지에 대한 사용자의 선택 (처음에는 null → 필요하면 서버가 묻는다)
+   */
+  function runTurn({ message, keep, history, payload, statsMode = null }) {
     const markdown = currentMarkdown();
-    const pinnedForSend = pinnedDocs;
-    const uploadsForSend = chatUploads.uploads;
-    setInput("");
-    setPinnedDocs([]);
-    chatUploads.clear();
     setRunning(true);
-    setMessages((cur) => [
-      ...cur,
-      {
-        role: "user",
-        text: message,
-        pinned:
-          pinnedForSend.length || uploadsForSend.length
-            ? [
-                ...pinnedForSend.map((d) => d.title),
-                ...uploadsForSend.map((u) => `${u.title}(올림)`),
-              ]
-            : undefined,
-      },
+    setMessages([
+      ...keep,
       { role: "assistant", text: "", steps: [], pending: true },
     ]);
     streamRef.current = Workspace.analysisReportChat(
@@ -217,11 +207,9 @@ export default function AnalysisReport() {
         markdown,
         evidence,
         asOf,
-        pinnedDocIds: pinnedForSend.map((d) => d.id),
-        uploadedDocs: uploadsForSend.map((u) => ({
-          title: u.title,
-          text: u.text,
-        })),
+        pinnedDocIds: payload.pinnedDocIds,
+        uploadedDocs: payload.uploadedDocs,
+        statsMode,
       },
       (event) => {
         if (event.type === "progress")
@@ -234,6 +222,9 @@ export default function AnalysisReport() {
             };
             return next;
           });
+        else if (event.type === "choice")
+          // 통계 분석을 함께 할지 묻는 카드 — 고르면 같은 요청을 선택값과 함께 다시 보낸다.
+          updateLast({ choice: event, choiceRequest: { message, payload } });
         else if (event.type === "done") {
           updateLast({
             text: event.reply,
@@ -268,6 +259,59 @@ export default function AnalysisReport() {
         }
       }
     );
+  }
+
+  function send(text) {
+    const message = (text ?? input).trim();
+    if (!message || running) return;
+    const pinnedForSend = pinnedDocs;
+    const uploadsForSend = chatUploads.uploads;
+    const payload = {
+      pinnedDocIds: pinnedForSend.map((d) => d.id),
+      uploadedDocs: uploadsForSend.map((u) => ({
+        title: u.title,
+        text: u.text,
+      })),
+    };
+    const userMessage = {
+      role: "user",
+      text: message,
+      pinned:
+        pinnedForSend.length || uploadsForSend.length
+          ? [
+              ...pinnedForSend.map((d) => d.title),
+              ...uploadsForSend.map((u) => `${u.title}(올림)`),
+            ]
+          : undefined,
+      payload,
+    };
+    const history = historyOf(messages);
+    setInput("");
+    setPinnedDocs([]);
+    chatUploads.clear();
+    runTurn({ message, keep: [...messages, userMessage], history, payload });
+  }
+
+  /** 통계 분석 선택 카드에서 고른 값으로, 같은 요청을 다시 보낸다 (사용자 말풍선은 그대로 두고 답변만 바꾼다). */
+  function answerStatsChoice(index, statsMode) {
+    if (running) return;
+    const card = messages[index];
+    const req = card?.choiceRequest;
+    if (!req) return;
+    const keep = messages.slice(0, index); // 요청한 사용자 말풍선까지
+    runTurn({
+      message: req.message,
+      keep,
+      history: historyOf(keep.slice(0, -1)), // 사용자 말풍선 자신은 새 요청으로 따로 보낸다
+      payload: req.payload,
+      statsMode,
+    });
+  }
+
+  function stop() {
+    streamRef.current?.controller?.abort();
+    updateLast({ text: "중단했습니다.", pending: false, error: true });
+    setRunning(false);
   }
 
   // ------------------------------------------------------------ 작성 이력
@@ -406,12 +450,6 @@ export default function AnalysisReport() {
     }, 500);
     return () => clearTimeout(timer);
   }, [messages, report, versions, evidence, running]);
-
-  function stop() {
-    streamRef.current?.controller?.abort();
-    updateLast({ text: "중단했습니다.", pending: false, error: true });
-    setRunning(false);
-  }
 
   function restore(label) {
     const v = versions.find((x) => x.label === label);
@@ -776,6 +814,13 @@ export default function AnalysisReport() {
                             </li>
                           ))}
                         </ul>
+                      )}
+                      {m.choice && i === messages.length - 1 && (
+                        <StatsChoiceCard
+                          choice={m.choice}
+                          disabled={running}
+                          onChoose={(mode) => answerStatsChoice(i, mode)}
+                        />
                       )}
                       {m.changed?.length > 0 && (
                         <p className="mt-1 text-[11px] text-sky-600 dark:text-sky-400">

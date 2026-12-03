@@ -84,6 +84,22 @@ function htmlToText(html = "") {
     .join("\n");
 }
 
+/** 응답 글자 인코딩을 헤더·meta 에서 읽어 해석한다 (법원 등 일부 공공 사이트는 EUC-KR). */
+function decodeBody(buffer, contentType = "") {
+  const head = buffer.subarray(0, 2048).toString("latin1");
+  const label = (String(contentType).match(/charset=([\w-]+)/i) ||
+    head.match(/<meta[^>]+charset=["']?([\w-]+)/i) ||
+    [])[1];
+  const name = String(label || "utf-8").toLowerCase();
+  try {
+    return new TextDecoder(
+      /euc-?kr|ks_c_5601|cp949/.test(name) ? "euc-kr" : "utf-8"
+    ).decode(buffer);
+  } catch {
+    return buffer.toString("utf8");
+  }
+}
+
 // 서버는 전역 undici 디스패처를 바꿔 두어서(utils/boot/patchSdkTimeouts) 내장 fetch 가 인증서
 // 검증에 실패하는 경우가 있다. 외부 사이트 읽기는 node:https 를 직접 써서 그 영향을 받지 않게 한다.
 function fetchText(url, { timeoutMs = FETCH_TIMEOUT_MS, redirects = 5 } = {}) {
@@ -132,7 +148,11 @@ function fetchText(url, { timeoutMs = FETCH_TIMEOUT_MS, redirects = 5 } = {}) {
           if (size <= MAX_HTML_BYTES) chunks.push(c);
           else res.destroy();
         });
-        res.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        res.on("close", () =>
+          resolve(
+            decodeBody(Buffer.concat(chunks), res.headers["content-type"])
+          )
+        );
         res.on("error", reject);
       }
     );
@@ -201,5 +221,6 @@ module.exports = {
   htmlToText,
   decodeEntities,
   collectNews,
+  fetchText,
   MAX_ARTICLE_CHARS,
 };

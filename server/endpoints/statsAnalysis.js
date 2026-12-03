@@ -245,6 +245,8 @@ async function runStatsPipeline({
     method: resolvedMethod,
     methodLabel: METHOD_LABELS[resolvedMethod],
     result: analysis.result,
+    // 계산에 실제로 쓴 값(자료에서 뽑아낸 것) — 보고서에 "분석에 쓴 값"으로 보여 주기 위해 돌려준다.
+    input: { data: extracted.data || {}, params: extracted.params || {} },
   };
 }
 

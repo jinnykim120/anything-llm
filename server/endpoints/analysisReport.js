@@ -110,6 +110,7 @@ function analysisReportEndpoints(app) {
           asOf = "",
           pinnedDocIds = [],
           uploadedDocs = [],
+          statsMode = null,
         } = reqBody(request);
         const workspace = response.locals.workspace;
         const LLMConnector = getLLMProvider({
@@ -123,7 +124,17 @@ function analysisReportEndpoints(app) {
         pinnedNotices(pinnedResult, uploaded).forEach((e) =>
           writeResponseChunk(response, e)
         );
+        // 통계 분석 선택: {mode:"auto"|"method"|"skip", method?, note?} — 값이 이상하면 아직 안 물은 것으로 본다.
+        const stats =
+          statsMode && ["auto", "method", "skip"].includes(statsMode.mode)
+            ? {
+                mode: statsMode.mode,
+                method: String(statsMode.method || ""),
+                note: String(statsMode.note || "").slice(0, 2000),
+              }
+            : null;
         for await (const event of runChatTurn({
+          statsMode: stats,
           pinned: [...pinnedResult.docs, ...uploaded],
           workspace,
           LLMConnector,

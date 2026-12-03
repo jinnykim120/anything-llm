@@ -9,6 +9,15 @@
 // 보고서는 markdown 한 덩어리로 주고받는다(서버는 상태를 갖지 않는다) — 화면에서 손으로 고친
 // 내용도 그 markdown 에 담겨 오므로, 다음 턴이 그 위에서 이어진다.
 const { collectNews } = require("./research");
+const { collectOfficial } = require("./official");
+const { METHOD_SCHEMAS } = require("../stats/methodSchemas");
+const {
+  methodList,
+  normalizeStatsPlan,
+  statsSectionBody,
+  runStatsStep,
+  STATS_HEADING,
+} = require("./statsStep");
 const { collectInternal } = require("./internal");
 const {
   SECTIONS,
@@ -23,6 +32,7 @@ const MIN_SECTIONS_FOR_SUMMARY = 3;
 const MAX_HISTORY_TURNS = 14;
 const EVIDENCE_NEWS_MAX = 14;
 const EVIDENCE_INTERNAL_MAX = 24;
+const EVIDENCE_OFFICIAL_MAX = 10;
 
 // ------------------------------------------------------------------ markdown ↔ 절
 /** "# 제목 / > 배너 / ## 절…" 형태의 markdown 을 제목과 절 목록으로 나눈다. */
@@ -81,11 +91,13 @@ function renumber(sections) {
 }
 
 // ------------------------------------------------------------------ 근거 저장소
-function mergeEvidence(prev = {}, news = [], internal = []) {
+function mergeEvidence(prev = {}, news = [], internal = [], official = []) {
   const oldNews = Array.isArray(prev.news) ? prev.news : [];
   const oldInternal = Array.isArray(prev.internal) ? prev.internal : [];
+  const oldOfficial = Array.isArray(prev.official) ? prev.official : [];
   const seenN = new Set(oldNews.map((n) => n.title));
   const seenI = new Set(oldInternal.map((p) => String(p.text).slice(0, 120)));
+  const seenO = new Set(oldOfficial.map((o) => o.link));
   const addNews = news
     .filter((n) => !seenN.has(n.title))
     .map((n) => ({
@@ -97,9 +109,24 @@ function mergeEvidence(prev = {}, news = [], internal = []) {
   const addInternal = internal
     .filter((p) => !seenI.has(String(p.text).slice(0, 120)))
     .map((p) => ({ text: String(p.text).slice(0, 1200) }));
+  const addOfficial = official
+    .filter((o) => o.link && !seenO.has(o.link))
+    .map((o) => ({
+      agency: o.agency,
+      title: o.title,
+      link: o.link,
+      date: o.date || "",
+      body: o.body ? String(o.body).slice(0, 2500) : null,
+      attachments: (o.attachments || []).slice(0, 2).map((a) => ({
+        name: a.name,
+        text: String(a.text || "").slice(0, 3000),
+      })),
+    }));
   return {
+    ...prev,
     news: [...addNews, ...oldNews].slice(0, EVIDENCE_NEWS_MAX),
     internal: [...addInternal, ...oldInternal].slice(0, EVIDENCE_INTERNAL_MAX),
+    official: [...addOfficial, ...oldOfficial].slice(0, EVIDENCE_OFFICIAL_MAX),
   };
 }
 
@@ -116,6 +143,29 @@ function newsText(evidence) {
     .join("\n\n");
 }
 
+function officialText(evidence) {
+  const list = evidence.official || [];
+  if (!list.length) return "";
+  return list
+    .map((o, i) => {
+      let host = "";
+      try {
+        host = new URL(o.link).hostname.replace(/^www\./, "");
+      } catch {
+        /* 주소 없음 */
+      }
+      const head = `[공식 ${i + 1}] ${o.agency} · ${o.date || "날짜 미상"} · ${o.title}${host ? ` (${host})` : ""}`;
+      const body = o.body
+        ? `\n${o.body}`
+        : "\n(본문을 읽지 못함 — 제목 수준의 정보만 사용)";
+      const atts = (o.attachments || [])
+        .map((a) => `\n[첨부: ${a.name}]\n${a.text}`)
+        .join("");
+      return head + body + atts;
+    })
+    .join("\n\n");
+}
+
 function internalText(evidence) {
   const list = evidence.internal || [];
   if (!list.length)
@@ -125,9 +175,14 @@ function internalText(evidence) {
 
 function evidenceFor(kind, evidence) {
   if (kind === "none") return "";
-  if (kind === "news") return newsText(evidence);
+  const official = officialText(evidence);
+  // 공식 자료는 외부 근거이므로 news·both 에 함께 담는다 (수치는 공식 자료를 우선한다).
+  if (kind === "news")
+    return [official, newsText(evidence)].filter(Boolean).join("\n\n");
   if (kind === "internal") return internalText(evidence);
-  return `${newsText(evidence)}\n\n${internalText(evidence)}`;
+  return [official, newsText(evidence), internalText(evidence)]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 // ------------------------------------------------------------------ LLM 호출
@@ -229,7 +284,14 @@ const PLAN_SYSTEM = [
   "{",
   '  "reply": "사용자에게 보여 줄 한두 문장 (무엇을 어떻게 반영했는지, 근거가 부족하면 그 사실)",',
   '  "title": "보고서 제목 (처음 만들 때만, 기존 제목이 있으면 생략)",',
-  '  "research": { "news": ["새로 찾을 뉴스 검색어"], "internal": ["새로 찾을 사내 검색어"] },',
+  '  "research": {',
+  '    "news": ["새로 찾을 뉴스 검색어"],',
+  '    "official": [{ "agency": "통계청 | 공정위 | 개인정보위 | 법원 | 법제처 | 한국은행 | 정부", "query": "그 기관의 공식 자료(통계·보도자료·의결·판결·법령)를 찾을 검색어" }],',
+  '    "internal": ["새로 찾을 사내 검색어"]',
+  "  },",
+  '  "stats": { "needed": false, "task": "무엇을 계산할지 한 문장", "suggestedMethod": "' +
+    Object.keys(METHOD_SCHEMAS).join(" | ") +
+    ' | null", "reason": "통계 계산이 필요한 이유 한 문장" },',
   '  "edits": [',
   '    { "heading": "절 제목(번호 없이)", "action": "add | rewrite | remove", "after": "add 일 때 그 뒤에 넣을 절 제목(생략하면 맨 뒤)",',
   '      "instruction": "그 절에 무엇을 어떻게 쓸지 구체적으로", "evidence": "news | internal | both | none" }',
@@ -242,6 +304,8 @@ const PLAN_SYSTEM = [
   "- 처음 요청이면 요청이 다루는 범위의 절만 만드세요. 예: 상황을 묻는 질문이면 '이슈 배경'부터. 의사결정 보고서의 전체 틀(배경·법령·사내 연계·리스크·선택지·검토 체크)은 사용자가 요구하는 만큼 점차 채웁니다.",
   "- '1안/2안' 처럼 대안을 요청하면 해당 절의 instruction 에 안별로 나누어(소제목 '1안', '2안') 같은 기준(비용·리스크·난이도)으로 비교해 쓰라고 지정하세요.",
   "- 새 사실이 필요하면 research 에 검색어를 넣으세요. 이미 모은 근거로 충분하면 research 는 비웁니다.",
+  "- 통계 수치·처분·의결·판결·법령처럼 기관이 낸 원자료가 필요한 요청은 뉴스만으로 확정하지 말고 research.official 에 기관과 검색어를 넣으세요. 검색어는 그 기관 자료 제목에 나올 짧은 단어(2~4개)로 쓰세요. 기관: 통계청(통계·조사), 공정위(공정거래 처분·의결), 개인정보위(개인정보 처분·과징금), 법원(판결), 법제처(법령), 한국은행(금리·물가·경제 지표), 정부(그 밖의 부처·정책).",
+  "- stats.needed 는 추세·예측, 집단 간 차이 검정, 상관·회귀, 시뮬레이션처럼 계산이 실제로 있어야 답할 수 있는 요청일 때만 true 입니다. 수치를 인용하거나 표로 정리하는 정도는 false 입니다. 필요 없으면 stats 는 생략하세요.",
   "- 수치가 바뀌는 수정이면 '검토 체크'가 있을 때 그 절도 rewrite 에 포함하세요.",
   "- 사용자가 범위를 정하면(예: '대응 방안은 빼 줘') 그 범위를 넘지 마세요.",
 ].join("\n");
@@ -350,6 +414,42 @@ const analysisProfile = {
   summary: { heading: SUMMARY_HEADING, minSections: MIN_SECTIONS_FOR_SUMMARY },
   renumber: true,
   defaultInsertBefore: "검토 체크",
+  // 통계 분석 — 질문에 계산이 필요하면 먼저 사용자에게 묻고, 동의하면 통계 모듈로 계산해 한 절로 넣는다.
+  stats: {
+    heading: STATS_HEADING,
+    methods: methodList,
+    normalizePlan: normalizeStatsPlan,
+    sectionBody: statsSectionBody,
+    async *run({
+      LLMConnector,
+      request,
+      statsPlan,
+      statsMode,
+      evidence,
+      pinned,
+      sections,
+    }) {
+      const sourceText = [
+        evidenceFor("both", evidence),
+        sections.map((s) => `## ${s.heading}\n${s.body}`).join("\n\n"),
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+        .slice(0, 24000);
+      const uploadedData = [...pinned, ...(evidence.pinned || [])].map((p) => ({
+        filename: p.title,
+        text: p.text,
+      }));
+      return yield* runStatsStep({
+        LLMConnector,
+        request,
+        statsPlan,
+        statsMode,
+        sourceText,
+        uploadedData: uploadedData.length ? uploadedData : null,
+      });
+    },
+  },
   deriveTitle: ({ current, rawTitle, request }) => {
     const topic = (current.title || rawTitle || request)
       .replace(/\s*(분석\s*)?보고서$/, "")
@@ -363,7 +463,14 @@ const analysisProfile = {
   },
   outlineLabel: "현재 보고서 목차와 앞부분",
   evidenceDigest: (evidence) =>
-    `외부 기사 ${(evidence.news || []).length}건: ${
+    `공식 자료 ${(evidence.official || []).length}건${
+      (evidence.official || []).length
+        ? ` (${(evidence.official || [])
+            .map((o) => `${o.agency} ${o.title}`.slice(0, 40))
+            .slice(0, 6)
+            .join(" / ")})`
+        : ""
+    } · 외부 기사 ${(evidence.news || []).length}건: ${
       (evidence.news || [])
         .map((n) => n.title)
         .slice(0, 10)
@@ -379,6 +486,40 @@ const analysisProfile = {
       .map(String)
       .filter(Boolean)
       .slice(0, 4);
+    const wantsOfficial = (plan.research?.official || [])
+      .filter((r) => r && String(r.query || "").trim())
+      .map((r) => ({
+        agency: String(r.agency || "정부"),
+        query: String(r.query),
+      }))
+      .slice(0, 4);
+    if (wantsOfficial.length) {
+      yield {
+        type: "progress",
+        step: "official",
+        message: `공식 자료 검색: ${wantsOfficial
+          .map((r) => `${r.agency} “${r.query}”`)
+          .join(" · ")}`,
+      };
+      const official = await collectOfficial(wantsOfficial, {
+        perQuery: 3,
+        readCount: 6,
+        attachMax: 3,
+      });
+      next = mergeEvidence(next, [], [], official);
+      const read = official.filter((o) => o.body).length;
+      const attached = official.reduce(
+        (n, o) => n + (o.attachments || []).length,
+        0
+      );
+      yield {
+        type: "progress",
+        step: "official_done",
+        message: official.length
+          ? `공식 자료 ${official.length}건 찾음, 본문 ${read}건 읽음${attached ? `, 첨부 ${attached}건 읽음` : ""}`
+          : "공식 자료를 찾지 못했습니다 (기관 게시판에서 해당 주제의 최근 자료가 없음)",
+      };
+    }
     if (wantsNews.length) {
       yield {
         type: "progress",
@@ -436,6 +577,8 @@ async function* runChatTurn({
   context = "",
   profile = analysisProfile,
   pinned = [],
+  // 통계 분석을 함께 할지: null(아직 안 물음) | {mode:"auto"|"method"|"skip", method?, note?}
+  statsMode = null,
 }) {
   const request = String(message || "").trim();
   if (!request) throw new Error("요청 내용을 입력해 주세요.");
@@ -503,8 +646,37 @@ async function* runChatTurn({
     request,
   });
 
+  // 통계 계산이 필요한 질문이면 먼저 함께 진행할지 묻는다 (사용자가 고르면 같은 요청을 다시 보낸다).
+  const statsPlan = profile.stats
+    ? profile.stats.normalizePlan(plan.stats)
+    : null;
+  if (statsPlan && !statsMode) {
+    const question =
+      "통계 분석이 필요한 내용이 포함되어 있습니다. 함께 진행할까요?";
+    yield {
+      type: "choice",
+      kind: "stats",
+      question,
+      reason: statsPlan.reason || statsPlan.task,
+      suggestedMethod: statsPlan.suggestedMethod,
+      methods: profile.stats.methods(),
+    };
+    yield {
+      type: "done",
+      unchanged: true,
+      awaiting: "stats",
+      reply: question,
+      markdown: markdown || "",
+      title,
+      evidence: { ...evidence, pinned: mergePinned(evidence.pinned, pinned) },
+      changed: [],
+    };
+    return;
+  }
+  const runStats = !!statsPlan && !!statsMode && statsMode.mode !== "skip";
+
   // 계획이 비어 있으면(질문에 답만 하는 턴) 문서는 그대로 둔다.
-  if (!edits.length) {
+  if (!edits.length && !runStats) {
     yield {
       type: "done",
       unchanged: true,
@@ -529,6 +701,28 @@ async function* runChatTurn({
     ...researched,
     pinned: mergePinned(evidence.pinned, pinned),
   };
+
+  let statsOutcome = null;
+  if (runStats)
+    statsOutcome = yield* profile.stats.run({
+      LLMConnector,
+      request,
+      statsPlan,
+      statsMode,
+      evidence: nextEvidence,
+      pinned,
+      sections,
+    });
+  // 계산이 끝난 통계 결과는 다른 절을 쓸 때도 숫자 근거로 읽을 수 있게 지정 자료처럼 함께 준다.
+  const pinnedForWrite = statsOutcome?.ok
+    ? [
+        ...pinned,
+        {
+          title: "통계 분석 결과(계산 완료)",
+          text: profile.stats.sectionBody(statsOutcome),
+        },
+      ]
+    : pinned;
 
   const changed = [];
   for (const edit of edits) {
@@ -556,7 +750,7 @@ async function* runChatTurn({
       sections,
       history: [...history, { role: "user", text: request }],
       evidence: nextEvidence,
-      pinnedNow: pinned,
+      pinnedNow: pinnedForWrite,
       pinnedEarlier: evidence.pinned || [],
     });
     if (idx >= 0) {
@@ -581,6 +775,23 @@ async function* runChatTurn({
       sections = [...sections.slice(0, at), entry, ...sections.slice(at)];
     }
     changed.push(edit.heading);
+  }
+
+  if (statsOutcome?.ok) {
+    const heading = profile.stats.heading;
+    const entry = { heading, body: profile.stats.sectionBody(statsOutcome) };
+    const at = sections.findIndex((x) => sameHeading(x.heading, heading));
+    if (at >= 0) sections = sections.map((x, i) => (i === at ? entry : x));
+    else {
+      const before = profile.defaultInsertBefore
+        ? sections.findIndex((x) =>
+            sameHeading(x.heading, profile.defaultInsertBefore)
+          )
+        : -1;
+      const pos = before >= 0 ? before : sections.length;
+      sections = [...sections.slice(0, pos), entry, ...sections.slice(pos)];
+    }
+    changed.push(heading);
   }
 
   if (profile.summary) {
@@ -612,13 +823,27 @@ async function* runChatTurn({
   yield {
     type: "done",
     unchanged: false,
-    reply: String(
-      plan.reply || `${changed.join(", ")} 부분을 반영했습니다.`
-    ).trim(),
+    reply: [
+      String(plan.reply || `${changed.join(", ")} 부분을 반영했습니다.`).trim(),
+      statsOutcome && !statsOutcome.ok
+        ? statsOutcome.missing
+          ? `통계 분석은 아직 하지 못했습니다. 필요한 값: ${statsOutcome.missing} 자료를 올리거나 값을 알려 주시면 이어서 하겠습니다.`
+          : `통계 분석은 하지 못했습니다(${statsOutcome.error}).`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     markdown: profile.compose({ title, asOf, sections: finalSections }),
     title,
     evidence: nextEvidence,
     changed,
+    ...(statsOutcome
+      ? {
+          statsMissing: statsOutcome.ok
+            ? null
+            : statsOutcome.missing || statsOutcome.error,
+        }
+      : {}),
   };
 }
 
