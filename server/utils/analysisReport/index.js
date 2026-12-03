@@ -2,6 +2,7 @@
 // 단계마다 진행 상황을 흘려보내고(SSE), 절 하나씩 LLM 을 부른다 — 한 번에 쓰면
 // 시간이 길어져 제한 시간에 걸리기 쉽다. 근거가 없는 항목은 "미확인"으로 둔다.
 const { collectNews } = require("./research");
+const { writingStyleBlock } = require("../prompts/writingStyle");
 const { collectInternal } = require("./internal");
 
 const SYSTEM_PROMPT = [
@@ -11,6 +12,8 @@ const SYSTEM_PROMPT = [
   "- 기사 인용은 본문 속에 '(매체, 날짜)' 형태로만 씁니다. 파일 경로·문서 ID·내부 식별자는 쓰지 않습니다.",
   "- 추천은 하지 않고 판단에 필요한 요지와 근거 숫자만 씁니다.",
   "- 제목(#)과 머리말은 쓰지 말고, 요청된 절의 본문 마크다운만 출력합니다.",
+  "",
+  writingStyleBlock({ charts: true }),
 ].join("\n");
 
 function newsEvidence(news) {
@@ -38,7 +41,7 @@ const SECTIONS = {
   background: {
     heading: "1. 이슈 배경",
     instruction: [
-      "이슈의 시간 흐름을 표로 쓰세요: | 날짜 | 매체 | 핵심 사실 |.",
+      "이슈의 시간 흐름을 표로 쓰세요: | 날짜 | 매체 | 핵심 사실 |. 수치가 시점별로 이어지면 그래프(```chart)도 함께 쓰세요.",
       "그 아래에 핵심 사실(수치·일정·주체·요구사항)을 항목으로 정리하세요.",
       "같은 사실이 매체마다 다르면 둘 다 적고 차이를 명시하세요.",
       "원문을 읽지 못한 기사는 '미확인'으로 표시하세요.",
@@ -80,7 +83,7 @@ const SECTIONS = {
     heading: "5. 선택지 비교",
     instruction: [
       "선택지는 최소 3개(예: 전면 실행 / 단계 실행 / 현행 유지)로 만드세요.",
-      "표: | 선택지 | 직접 비용 | 노출 리스크 | 실행 난이도 | 주요 리스크 |. 같은 기준으로 채우고 근거 숫자를 쓰세요.",
+      "표: | 선택지 | 직접 비용 | 노출 리스크 | 실행 난이도 | 주요 리스크 |. 같은 기준으로 채우고 근거 숫자를 쓰세요. 선택지별 비용이 숫자로 있으면 막대그래프(```chart)로 비교하세요.",
       "추천하지 말고 판단 요지만 쓰세요.",
     ].join("\n"),
     evidence: "both",
@@ -119,6 +122,23 @@ function userPrompt({ topic, asOf, section, evidenceText, priorText }) {
     .join("\n");
 }
 
+/**
+ * 절 본문 안의 '#'/'##' 소제목을 '###' 로 낮춘다. 본문에 '##' 가 있으면 다음 대화에서 문서를
+ * 읽을 때 새 절로 잘못 나뉜다. 코드 블록(```) 안의 줄은 건드리지 않는다.
+ */
+function demoteHeadings(text = "") {
+  let inFence = false;
+  return String(text)
+    .split("\n")
+    .map((line) => {
+      if (/^\s*```/.test(line)) inFence = !inFence;
+      if (inFence) return line;
+      const m = line.match(/^#{1,2}\s+(.*)$/);
+      return m ? `### ${m[1]}` : line;
+    })
+    .join("\n");
+}
+
 /** 모델이 근거 자료에서 따라 쓸 수 있는 파일 경로·문서 ID·해시를 보고서에서 지운다. */
 function scrubInternalIds(text = "") {
   return String(text)
@@ -146,7 +166,9 @@ async function ask(LLMConnector, user, system = SYSTEM_PROMPT) {
   const text = String(textResponse || "").trim();
   if (!text) throw new Error("LLM 응답이 비어 있습니다.");
   // 모델이 절 제목을 한 번 더 붙이는 경우가 많아, 맨 앞의 제목 줄은 떼어 낸다.
-  return scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, "")).trim();
+  return demoteHeadings(
+    scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, ""))
+  ).trim();
 }
 
 /**
@@ -293,4 +315,5 @@ module.exports = {
   SECTIONS,
   SYSTEM_PROMPT,
   scrubInternalIds,
+  demoteHeadings,
 };

@@ -10,3 +10,20 @@ describe("scrubInternalIds", () => {
     expect(out).toContain("4,000개");
   });
 });
+
+const { demoteHeadings } = require("../../../utils/analysisReport");
+
+describe("demoteHeadings", () => {
+  it("turns # and ## lines into ### so a section body never splits into new sections", () => {
+    expect(demoteHeadings("## 시간 흐름\n본문\n# 또 다른\n### 이미 낮음")).toBe(
+      "### 시간 흐름\n본문\n### 또 다른\n### 이미 낮음"
+    );
+  });
+
+  it("leaves lines inside code fences alone (chart JSON, code)", () => {
+    const text = '```chart\n{"a":1}\n```\n## 제목\n```\n## 코드 안\n```';
+    expect(demoteHeadings(text)).toBe(
+      '```chart\n{"a":1}\n```\n### 제목\n```\n## 코드 안\n```'
+    );
+  });
+});

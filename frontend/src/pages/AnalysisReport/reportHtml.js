@@ -4,8 +4,28 @@
 // 모바일 폭에서는 목차가 본문 위로 올라온다.
 import MarkdownIt from "markdown-it";
 import katex from "katex";
+import { chartToSvg } from "./chartSvg";
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
+
+// ```chart 코드 블록은 그래프로 그린다. JSON 이 어긋나면 일반 코드 블록으로 둔다.
+const defaultFence = md.renderer.rules.fence;
+md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  if (token.info.trim() === "chart") {
+    try {
+      const spec = JSON.parse(token.content);
+      const svg = chartToSvg(spec);
+      if (svg)
+        return `<figure class="chart" data-chart="${esc(JSON.stringify(spec))}">${svg}${
+          spec.title ? `<figcaption>${esc(spec.title)}</figcaption>` : ""
+        }</figure>\n`;
+    } catch {
+      /* 아래에서 코드 블록으로 보여 준다 */
+    }
+  }
+  return defaultFence(tokens, idx, options, env, self);
+};
 
 const KATEX_CSS =
   "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css";
@@ -115,6 +135,10 @@ const CSS = `
   table { border-collapse:collapse; width:100%; min-width:520px; font-size:14px; }
   th { text-align:left; background:var(--soft); color:var(--ink-2); padding:9px 12px; font-size:12.5px; white-space:nowrap; }
   td { padding:10px 12px; border-top:1px solid var(--line); vertical-align:top; line-height:1.55; }
+  figure.chart { margin:0 0 16px; border:1px solid var(--line); border-radius:10px; padding:14px 16px 10px; background:var(--surface); overflow-x:auto; }
+  figure.chart svg { display:block; width:100%; min-width:420px; height:auto; color:var(--ink); }
+  figure.chart figcaption { margin-top:6px; font-size:13px; font-weight:700; color:var(--ink-2); }
+  pre { overflow-x:auto; background:var(--soft); padding:10px 12px; border-radius:8px; font-size:13px; }
   .math.display { display:block; text-align:center; margin:10px 0; overflow-x:auto; }
   img, svg { max-width:100%; height:auto; }
   [contenteditable="true"] { outline:2px dashed var(--accent); outline-offset:4px; border-radius:4px; }

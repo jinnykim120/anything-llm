@@ -13,6 +13,7 @@ const {
   extractJson,
 } = require("../analysisReport/chat");
 const { scrubInternalIds } = require("../analysisReport");
+const { writingStyleBlock } = require("../prompts/writingStyle");
 
 // 검색은 절 확장으로 한 번에 수십 개 대목을 돌려주므로, 관련도 순으로 앞쪽만 쓴다.
 const PER_QUERY_PASSAGES = 6;
@@ -105,6 +106,8 @@ function createDraftProfile({
     "",
     "이 문서의 문체와 형식 규칙:",
     style,
+    "",
+    writingStyleBlock(),
   ].join("\n");
 
   const planSystem = [

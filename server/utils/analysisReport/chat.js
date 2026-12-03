@@ -10,7 +10,12 @@
 // 내용도 그 markdown 에 담겨 오므로, 다음 턴이 그 위에서 이어진다.
 const { collectNews } = require("./research");
 const { collectInternal } = require("./internal");
-const { SECTIONS, SYSTEM_PROMPT, scrubInternalIds } = require("./index");
+const {
+  SECTIONS,
+  SYSTEM_PROMPT,
+  scrubInternalIds,
+  demoteHeadings,
+} = require("./index");
 
 const BANNER = "내부 분석 자료 · 법무 검토 전 · 외부 공유 금지";
 const SUMMARY_HEADING = "요약";
@@ -291,7 +296,9 @@ async function writeSection({
     .filter(Boolean)
     .join("\n");
   const text = await complete(LLMConnector, profile.system, user);
-  return scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, "")).trim();
+  return demoteHeadings(
+    scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, ""))
+  ).trim();
 }
 
 const SUMMARY_INSTRUCTION = [
@@ -317,7 +324,9 @@ async function writeSummary({ LLMConnector, topic, asOf, sections }) {
     `[보고서 본문]\n${body}`,
   ].join("\n");
   const text = await complete(LLMConnector, SYSTEM_PROMPT, user);
-  return scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, "")).trim();
+  return demoteHeadings(
+    scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, ""))
+  ).trim();
 }
 
 // ------------------------------------------------------------------ 한 턴

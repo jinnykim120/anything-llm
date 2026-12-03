@@ -18,6 +18,7 @@ const {
 const { validWorkspaceSlug } = require("../utils/middleware/validWorkspace");
 const { getLLMProvider, stripThinkingFromText } = require("../utils/helpers");
 const { renderPptx } = require("../utils/exporters/pptxRenderer");
+const { writingStyleBlock } = require("../utils/prompts/writingStyle");
 const { COMPANY_GLOSSARY } = require("../utils/prompts/companyGlossary");
 const { resolveOwnedArchiveDocs } = require("../utils/docRegen");
 
@@ -236,7 +237,9 @@ function buildMessages({
       `- 전체 슬라이드 수는 ${slideCount}장에 최대한 맞춥니다(표지 제외).`,
     ]
       .filter(Boolean)
-      .join("\n") + `\n\n${COMPANY_GLOSSARY}`;
+      .join("\n") +
+    `\n\n${writingStyleBlock({ visuals: false })}` +
+    `\n\n${COMPANY_GLOSSARY}`;
 
   const user = [
     `## 문서 목적\n${template.label} — ${template.desc}`,

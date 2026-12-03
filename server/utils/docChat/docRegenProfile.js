@@ -5,6 +5,7 @@
 const { getVectorDbClass } = require("../helpers");
 const { mergeEvidence, sameHeading } = require("../analysisReport/chat");
 const { scrubInternalIds } = require("../analysisReport");
+const { writingStyleBlock } = require("../prompts/writingStyle");
 
 // 검색은 절 확장으로 한 번에 수십 개 대목을 돌려주므로, 관련도 순으로 앞쪽만 쓴다.
 const PER_QUERY_PASSAGES = 6;
@@ -46,6 +47,8 @@ function createDocRegenProfile() {
     "- 작년 문서의 문체·형식·표 구조를 유지하고, 요청받은 부분만 바꿉니다. 바뀌지 않는 사실·숫자는 현재 내용 그대로 둡니다.",
     "- 파일 경로·문서 ID·내부 식별자는 쓰지 않습니다.",
     "- 요청받은 절의 본문만 출력합니다(제목 # · ## 줄은 쓰지 않음).",
+    "",
+    writingStyleBlock(),
   ].join("\n");
 
   const planSystem = [

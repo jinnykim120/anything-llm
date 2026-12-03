@@ -9,6 +9,7 @@
 // 지어내지 않고 본문에 "[자료 필요: ...]" 로 표시한다 — 이 마커는 프론트의
 // linkifyCitationMarkers 와 같은 패턴으로 클릭 가능한 버튼이 된다.
 const prisma = require("../prisma");
+const { writingStyleBlock } = require("../prompts/writingStyle");
 const FolderAccess = require("../folderAccess");
 const { getVectorDbClass } = require("../helpers");
 
@@ -355,6 +356,8 @@ async function writeSection({ section, contextTexts = [], LLMConnector }) {
     "근거로 채울 수 있는 만큼 작성하십시오. 근거가 전혀 없으면 절 전체를",
     "이 마커 하나로 표시해도 됩니다.",
     "출력은 절 본문 내용만(마크다운). 절 제목(## 등 헤딩)은 다시 쓰지 마십시오.",
+    "",
+    writingStyleBlock(),
   ].join("\n");
   const user = [
     `## 절 제목\n${section.title}`,

@@ -31,6 +31,7 @@ async function svgToPng(svg) {
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   clone.setAttribute("width", width);
   clone.setAttribute("height", height);
+  clone.setAttribute("style", "color:#14202e"); // 화면 테마와 무관하게 흰 바탕에 진한 글씨로
   const xml = new XMLSerializer().serializeToString(clone);
   const img = await loadImage(
     `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`
@@ -161,7 +162,10 @@ export function documentToMarkdown(doc) {
   function walk(node, listDepth = 0) {
     for (const el of node.children) {
       const tag = el.tagName.toLowerCase();
-      if (/^h[1-6]$/.test(tag)) {
+      if (el.hasAttribute("data-chart")) {
+        // 그래프는 다시 그릴 수 있게 원래 JSON 코드 블록으로 되돌린다.
+        out.push("```chart", el.getAttribute("data-chart"), "```", "");
+      } else if (/^h[1-6]$/.test(tag)) {
         out.push(`${"#".repeat(Math.min(Number(tag[1]), 4))} ${flat(el)}`, "");
       } else if (tag === "p") {
         const t = inlineMd(el)
