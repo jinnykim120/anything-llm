@@ -121,9 +121,10 @@ export default function DraftChatDock({
                 label: `v${cur.length}`,
                 markdown: event.markdown,
                 note: message.slice(0, 36),
+                event,
               },
             ]);
-            onApply(event.markdown);
+            onApply(event);
           }
           setRunning(false);
         } else if (event.type === "error") {
