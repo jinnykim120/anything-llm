@@ -102,7 +102,7 @@ export function docRegenToHtml({ markdown = "", title = "문서 초안" }) {
 <style>${PLAIN_CSS}</style>
 </head>
 <body>
-<div class="doc-meta">전사문서작성tool · 생성: ${escapeHtml(stamp)} · NEXUS</div>
+<div class="doc-meta">정기문서 갱신 tool · 생성: ${escapeHtml(stamp)} · NEXUS</div>
 ${body}
 </body>
 </html>`;
@@ -170,7 +170,7 @@ export function buildRequestSheetHtml({ title = "문서", sections = [] }) {
 <style>${PLAIN_CSS}</style>
 </head>
 <body>
-<div class="doc-meta">전사문서작성tool · 생성: ${escapeHtml(stamp)}</div>
+<div class="doc-meta">정기문서 갱신 tool · 생성: ${escapeHtml(stamp)}</div>
 <h1>${escapeHtml(title)} — 자료요청서</h1>
 <p>아래 항목은 아카이브에 근거가 부족해 채우지 못했습니다. 관계 부서에 요청해 주세요.</p>
 ${items}

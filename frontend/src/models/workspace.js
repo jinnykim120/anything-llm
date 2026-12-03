@@ -801,6 +801,59 @@ const Workspace = {
       /* 보관은 부가 기능 */
     }
   },
+  // [분석보고서 tool] 작성 이력 — 브라우저별로 서버에 보관해 돌아와서 이어 쓴다.
+  analysisSessions: {
+    list: async (slug) => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/workspace/${slug}/analysis-report/sessions`,
+          { headers: baseHeaders() }
+        );
+        const json = await res.json();
+        return json?.sessions || [];
+      } catch {
+        return [];
+      }
+    },
+    get: async (slug, id) => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/workspace/${slug}/analysis-report/sessions/${id}`,
+          { headers: baseHeaders() }
+        );
+        const json = await res.json();
+        return json?.session || null;
+      } catch {
+        return null;
+      }
+    },
+    save: async (slug, id, session) => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/workspace/${slug}/analysis-report/sessions/${id}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(session),
+            headers: baseHeaders(),
+          }
+        );
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    remove: async (slug, id) => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/workspace/${slug}/analysis-report/sessions/${id}`,
+          { method: "DELETE", headers: baseHeaders() }
+        );
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+  },
   // [분석보고서 tool] 완성된 원고를 PPT 슬라이드 구성으로.
   analysisReportSlides: async function (slug, { markdown, title }) {
     try {

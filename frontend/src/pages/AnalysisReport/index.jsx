@@ -12,6 +12,8 @@ import {
   CheckCircle,
   CircleNotch,
   ClockCounterClockwise,
+  Plus,
+  Trash,
   FileDoc,
   FileHtml,
   FilePpt,
@@ -29,6 +31,20 @@ import {
 } from "./exportUtils";
 
 const today = () => new Date().toISOString().slice(0, 10);
+const newId = () => {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+};
+const LAST_KEY = (slug) => `analysis-last-session:${slug}`;
+const when = (ms) => {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay
+    ? d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
+};
 const TOOL_BTN =
   "flex items-center gap-1 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold disabled:opacity-50 dark:border-zinc-700";
 const FIRST_HINTS = ["GS리테일 장애인 접근권 이슈 상황을 알려줘"];
@@ -52,6 +68,40 @@ export default function AnalysisReport() {
   const iframeRef = useRef(null);
   const streamRef = useRef(null);
   const scrollRef = useRef(null);
+  // 보고서와 채팅 사이 경계를 끌어 높이를 바꾼다 (값은 이 브라우저에 기억).
+  const [chatHeight, setChatHeight] = useState(() => {
+    const saved = Number(window.localStorage.getItem("analysis-chat-height"));
+    return Number.isFinite(saved) && saved >= 140 ? saved : 300;
+  });
+  const [dragging, setDragging] = useState(false);
+  // 작성 이력 — 옆 목록에서 골라 이어 쓴다.
+  const [sessionId, setSessionId] = useState(newId);
+  const [sessions, setSessions] = useState([]);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
+  function startResize(e) {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = chatHeight;
+    const max = Math.round(window.innerHeight * 0.75);
+    setDragging(true);
+    const move = (ev) =>
+      setChatHeight(
+        Math.min(max, Math.max(140, startH + (startY - ev.clientY)))
+      );
+    const up = () => {
+      setDragging(false);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+  useEffect(() => {
+    if (!dragging)
+      window.localStorage.setItem("analysis-chat-height", String(chatHeight));
+  }, [dragging, chatHeight]);
 
   useEffect(() => () => streamRef.current?.controller?.abort(), []);
   useEffect(() => {
@@ -166,6 +216,142 @@ export default function AnalysisReport() {
     );
   }
 
+  // ------------------------------------------------------------ 작성 이력
+  const skipSaveRef = useRef(false); // 이력을 불러온 직후의 자동 저장은 건너뛴다
+  const refreshSessions = async () =>
+    setSessions(await Workspace.analysisSessions.list(slug));
+
+  const snapshot = (over = {}) => ({
+    title:
+      over.title ??
+      report?.title ??
+      messages.find((m) => m.role === "user")?.text?.slice(0, 60) ??
+      "",
+    asOf,
+    messages: messages
+      .filter((m) => !m.pending)
+      .map(({ role, text, steps, changed, error }) => ({
+        role,
+        text,
+        steps,
+        changed,
+        error,
+      })),
+    markdown: over.markdown ?? report?.markdown ?? "",
+    evidence,
+    versions: over.versions ?? versions,
+    draftId: report?.draftId,
+  });
+
+  function applySession(id, data) {
+    skipSaveRef.current = true;
+    setSessionId(id);
+    setMessages(data.messages || []);
+    setEvidence(data.evidence || { news: [], internal: [] });
+    setVersions(data.versions || []);
+    setAsOf(data.asOf || today());
+    setReport(
+      data.markdown
+        ? {
+            markdown: data.markdown,
+            title: data.title || "분석 보고서",
+            draftId: data.draftId,
+          }
+        : null
+    );
+    window.localStorage.setItem(LAST_KEY(slug), id);
+  }
+
+  /** 다른 보고서로 옮기기 전에, 화면에서 손으로 고친 내용이 있으면 지금 보고서 이력에 남긴다. */
+  async function flushEdits() {
+    const doc = reportDoc();
+    if (!report || !doc || doc.body?.getAttribute("data-dirty") !== "1") return;
+    const markdown = documentToMarkdown(doc);
+    const nextVersions = [
+      ...versions,
+      {
+        label: `v${versions.length + 1}`,
+        markdown,
+        title: report.title,
+        note: "손으로 고친 내용",
+      },
+    ];
+    await Workspace.analysisSessions.save(
+      slug,
+      sessionIdRef.current,
+      snapshot({ markdown, versions: nextVersions })
+    );
+  }
+
+  async function openSession(id) {
+    if (running || id === sessionId) return;
+    await flushEdits();
+    const data = await Workspace.analysisSessions.get(slug, id);
+    if (!data) return showToast("이력을 불러오지 못했습니다.", "error");
+    applySession(id, data);
+    refreshSessions();
+  }
+
+  async function newReport() {
+    if (running) return;
+    await flushEdits();
+    const id = newId();
+    setSessionId(id);
+    setMessages([]);
+    setReport(null);
+    setEvidence({ news: [], internal: [] });
+    setVersions([]);
+    setInput("");
+    window.localStorage.setItem(LAST_KEY(slug), id);
+    refreshSessions();
+  }
+
+  async function removeSession(id) {
+    if (running && id === sessionId) return;
+    if (!window.confirm("이 작성 이력을 삭제할까요? 되돌릴 수 없습니다."))
+      return;
+    await Workspace.analysisSessions.remove(slug, id);
+    if (id === sessionId) await newReport();
+    refreshSessions();
+  }
+
+  // 처음 열 때: 목록을 읽고, 마지막으로 보던 보고서가 있으면 이어서 연다.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const list = await Workspace.analysisSessions.list(slug);
+      if (cancelled) return;
+      setSessions(list);
+      const last = window.localStorage.getItem(LAST_KEY(slug));
+      if (last && list.some((x) => x.id === last)) {
+        const data = await Workspace.analysisSessions.get(slug, last);
+        if (!cancelled && data) applySession(last, data);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  // 대화·보고서·버전이 바뀌고 작업이 멈춘 뒤에 자동 저장한다.
+  useEffect(() => {
+    if (running || messages.length === 0) return;
+    if (skipSaveRef.current) {
+      skipSaveRef.current = false;
+      return;
+    }
+    const timer = setTimeout(async () => {
+      await Workspace.analysisSessions.save(
+        slug,
+        sessionIdRef.current,
+        snapshot()
+      );
+      window.localStorage.setItem(LAST_KEY(slug), sessionIdRef.current);
+      refreshSessions();
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [messages, report, versions, evidence, running]);
+
   function stop() {
     streamRef.current?.controller?.abort();
     updateLast({ text: "중단했습니다.", pending: false, error: true });
@@ -254,229 +440,307 @@ export default function AnalysisReport() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100">
       <ArchiveSidebar slug={slug} />
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-6 py-3 dark:border-zinc-800">
-          <ChartBar size={20} weight="bold" className="text-sky-600" />
-          <h1 className="text-base font-bold">분석보고서 tool</h1>
-          <span className="text-xs text-slate-500 dark:text-zinc-500">
-            질문하면 1차 안이 만들어지고, 채팅으로 계속 고칩니다
-          </span>
-          <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-500">
-            기준 날짜
-            <input
-              type="date"
-              value={asOf}
-              onChange={(e) => setAsOf(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-            />
-          </label>
-        </header>
-
-        {/* 보고서 */}
-        <section className="flex min-h-0 flex-1 flex-col overflow-hidden border-b border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-          {report ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 dark:border-zinc-800">
-                <span className="mr-auto flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-500">
-                  <Stack size={14} />
-                  보고서 안의 &quot;편집하기&quot;로 직접 고칠 수도 있습니다
-                </span>
-                {versions.length > 1 && (
-                  <label className="flex items-center gap-1 text-xs text-slate-500 dark:text-zinc-500">
-                    <ClockCounterClockwise size={14} />
-                    <select
-                      value={
-                        versions.find((v) => v.markdown === report.markdown)
-                          ?.label || ""
-                      }
-                      onChange={(e) => restore(e.target.value)}
-                      className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-                    >
-                      <option value="" disabled>
-                        이전 버전
-                      </option>
-                      {versions.map((v) => (
-                        <option key={v.label} value={v.label}>
-                          {v.label} · {v.note}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <button
-                  type="button"
-                  onClick={downloadHtml}
-                  className={TOOL_BTN}
+      <div className="flex min-w-0 flex-1 overflow-hidden">
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex dark:border-zinc-800 dark:bg-zinc-950">
+          <div className="flex items-center justify-between px-4 pb-2 pt-3">
+            <span className="flex items-center gap-1.5 text-xs font-bold">
+              <ClockCounterClockwise size={14} /> 작성 이력
+            </span>
+            <button
+              type="button"
+              onClick={newReport}
+              disabled={running}
+              title="새 보고서 시작"
+              className="flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-semibold hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 dark:border-zinc-700"
+            >
+              <Plus size={12} weight="bold" /> 새 보고서
+            </button>
+          </div>
+          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
+            {sessions.length === 0 && (
+              <li className="px-2 py-3 text-[11px] leading-snug text-slate-500 dark:text-zinc-500">
+                아직 이력이 없습니다. 질문하면 여기에 쌓이고, 다른 일을 하다
+                돌아와도 이어서 쓸 수 있습니다.
+              </li>
+            )}
+            {sessions.map((x) => (
+              <li key={x.id}>
+                <div
+                  className={`group flex items-start gap-1 rounded-lg px-2 py-2 ${
+                    x.id === sessionId
+                      ? "bg-sky-50 dark:bg-sky-950/30"
+                      : "hover:bg-slate-50 dark:hover:bg-zinc-900"
+                  }`}
                 >
-                  <FileHtml size={15} /> HTML
-                </button>
-                <button
-                  type="button"
-                  onClick={downloadWord}
-                  disabled={!!busy}
-                  className={TOOL_BTN}
-                >
-                  {busy === "docx" ? (
-                    <CircleNotch size={15} className="animate-spin" />
-                  ) : (
-                    <FileDoc size={15} />
-                  )}{" "}
-                  Word
-                </button>
-                <button
-                  type="button"
-                  onClick={downloadPpt}
-                  disabled={!!busy}
-                  className={TOOL_BTN}
-                >
-                  {busy === "pptx" ? (
-                    <CircleNotch size={15} className="animate-spin" />
-                  ) : (
-                    <FilePpt size={15} />
-                  )}{" "}
-                  PPT
-                </button>
-              </div>
-              <iframe
-                ref={iframeRef}
-                title="분석보고서"
-                srcDoc={srcDoc}
-                sandbox="allow-scripts allow-same-origin allow-downloads allow-modals"
-                className="min-h-0 w-full flex-1 bg-white"
+                  <button
+                    type="button"
+                    onClick={() => openSession(x.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <span className="line-clamp-2 text-xs font-medium">
+                      {x.title}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] text-slate-400 dark:text-zinc-600">
+                      {when(x.updatedAt)} · 대화 {x.turns}회
+                      {x.hasReport ? "" : " · 보고서 없음"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeSession(x.id)}
+                    title="이력 삭제"
+                    className="shrink-0 rounded p-1 text-slate-400 opacity-0 hover:text-red-500 group-hover:opacity-100"
+                  >
+                    <Trash size={13} />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </aside>
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-6 py-3 dark:border-zinc-800">
+            <ChartBar size={20} weight="bold" className="text-sky-600" />
+            <h1 className="text-base font-bold">분석보고서 tool</h1>
+            <span className="text-xs text-slate-500 dark:text-zinc-500">
+              질문하면 1차 안이 만들어지고, 채팅으로 계속 고칩니다
+            </span>
+            <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-500">
+              기준 날짜
+              <input
+                type="date"
+                value={asOf}
+                onChange={(e) => setAsOf(e.target.value)}
+                className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-950"
               />
-            </>
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-slate-500 dark:text-zinc-500">
-              <ChartBar size={36} className="text-sky-500" />
-              <p>
-                아래 채팅에 이슈를 물어보세요. 외부 기사와 사내 자료를 찾아
-                관련된 부분부터 1차 안을 만듭니다.
-              </p>
-              <p className="text-xs">
-                사내 자료는 잠금 폴더 밖의 일반 문서만 쓰고, 근거가 없는 항목은
-                &quot;미확인&quot;으로 표시합니다.
-              </p>
-            </div>
-          )}
-        </section>
+            </label>
+          </header>
 
-        {/* 채팅 */}
-        <section className="flex shrink-0 flex-col bg-slate-50 dark:bg-zinc-950">
+          {/* 보고서 */}
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden border-b border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            {report ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 dark:border-zinc-800">
+                  <span className="mr-auto flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-500">
+                    <Stack size={14} />
+                    보고서 안의 &quot;편집하기&quot;로 직접 고칠 수도 있습니다
+                  </span>
+                  {versions.length > 1 && (
+                    <label className="flex items-center gap-1 text-xs text-slate-500 dark:text-zinc-500">
+                      <ClockCounterClockwise size={14} />
+                      <select
+                        value={
+                          versions.find((v) => v.markdown === report.markdown)
+                            ?.label || ""
+                        }
+                        onChange={(e) => restore(e.target.value)}
+                        className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-950"
+                      >
+                        <option value="" disabled>
+                          이전 버전
+                        </option>
+                        {versions.map((v) => (
+                          <option key={v.label} value={v.label}>
+                            {v.label} · {v.note}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    onClick={downloadHtml}
+                    className={TOOL_BTN}
+                  >
+                    <FileHtml size={15} /> HTML
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadWord}
+                    disabled={!!busy}
+                    className={TOOL_BTN}
+                  >
+                    {busy === "docx" ? (
+                      <CircleNotch size={15} className="animate-spin" />
+                    ) : (
+                      <FileDoc size={15} />
+                    )}{" "}
+                    Word
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadPpt}
+                    disabled={!!busy}
+                    className={TOOL_BTN}
+                  >
+                    {busy === "pptx" ? (
+                      <CircleNotch size={15} className="animate-spin" />
+                    ) : (
+                      <FilePpt size={15} />
+                    )}{" "}
+                    PPT
+                  </button>
+                </div>
+                <iframe
+                  ref={iframeRef}
+                  title="분석보고서"
+                  srcDoc={srcDoc}
+                  sandbox="allow-scripts allow-same-origin allow-downloads allow-modals"
+                  className={`min-h-0 w-full flex-1 bg-white ${dragging ? "pointer-events-none" : ""}`}
+                />
+              </>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-slate-500 dark:text-zinc-500">
+                <ChartBar size={36} className="text-sky-500" />
+                <p>
+                  아래 채팅에 이슈를 물어보세요. 외부 기사와 사내 자료를 찾아
+                  관련된 부분부터 1차 안을 만듭니다.
+                </p>
+                <p className="text-xs">
+                  사내 자료는 잠금 폴더 밖의 일반 문서만 쓰고, 근거가 없는
+                  항목은 &quot;미확인&quot;으로 표시합니다.
+                </p>
+              </div>
+            )}
+          </section>
+
+          {/* 경계 — 위아래로 끌어 보고서와 채팅의 크기를 바꾼다 */}
           {messages.length > 0 && (
             <div
-              ref={scrollRef}
-              className="max-h-[22vh] min-h-[72px] space-y-2.5 overflow-y-auto px-6 py-3"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="보고서와 채팅 크기 조절"
+              title="위아래로 끌어서 크기 조절"
+              onPointerDown={startResize}
+              className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center bg-slate-100 hover:bg-sky-100 dark:bg-zinc-900 dark:hover:bg-sky-950"
             >
-              {messages.map((m, i) => (
-                <div
-                  key={i}
-                  className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                >
-                  <div
-                    className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-sm ${
-                      m.role === "user"
-                        ? "bg-sky-600 text-white"
-                        : m.error
-                          ? "border border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
-                          : "border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-                    }`}
-                  >
-                    {m.error && (
-                      <WarningCircle size={14} className="mr-1 inline" />
-                    )}
-                    {m.text && <p className="whitespace-pre-wrap">{m.text}</p>}
-                    {m.steps?.length > 0 && (
-                      <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500 dark:text-zinc-500">
-                        {m.steps.map((s, k) => (
-                          <li key={k} className="flex items-start gap-1">
-                            {k === m.steps.length - 1 && m.pending ? (
-                              <CircleNotch
-                                size={12}
-                                className="mt-0.5 shrink-0 animate-spin text-sky-600"
-                              />
-                            ) : (
-                              <CheckCircle
-                                size={12}
-                                weight="fill"
-                                className="mt-0.5 shrink-0 text-emerald-600"
-                              />
-                            )}
-                            {s}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {m.changed?.length > 0 && (
-                      <p className="mt-1 text-[11px] text-sky-600 dark:text-sky-400">
-                        반영: {m.changed.join(" · ")}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ))}
+              <span className="h-0.5 w-10 rounded bg-slate-300 group-hover:bg-sky-500 dark:bg-zinc-700" />
             </div>
           )}
 
-          <div className="px-6 pb-4 pt-2">
-            {!running && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {hints.map((h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    onClick={() => send(h)}
-                    className="rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+          {/* 채팅 */}
+          <section
+            style={messages.length > 0 ? { height: chatHeight } : undefined}
+            className="flex shrink-0 flex-col bg-slate-50 dark:bg-zinc-950"
+          >
+            {messages.length > 0 && (
+              <div
+                ref={scrollRef}
+                className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-6 py-3"
+              >
+                {messages.map((m, i) => (
+                  <div
+                    key={i}
+                    className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
                   >
-                    {h}
-                  </button>
+                    <div
+                      className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-sm ${
+                        m.role === "user"
+                          ? "bg-sky-600 text-white"
+                          : m.error
+                            ? "border border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
+                            : "border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+                      }`}
+                    >
+                      {m.error && (
+                        <WarningCircle size={14} className="mr-1 inline" />
+                      )}
+                      {m.text && (
+                        <p className="whitespace-pre-wrap">{m.text}</p>
+                      )}
+                      {m.steps?.length > 0 && (
+                        <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500 dark:text-zinc-500">
+                          {m.steps.map((s, k) => (
+                            <li key={k} className="flex items-start gap-1">
+                              {k === m.steps.length - 1 && m.pending ? (
+                                <CircleNotch
+                                  size={12}
+                                  className="mt-0.5 shrink-0 animate-spin text-sky-600"
+                                />
+                              ) : (
+                                <CheckCircle
+                                  size={12}
+                                  weight="fill"
+                                  className="mt-0.5 shrink-0 text-emerald-600"
+                                />
+                              )}
+                              {s}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {m.changed?.length > 0 && (
+                        <p className="mt-1 text-[11px] text-sky-600 dark:text-sky-400">
+                          반영: {m.changed.join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
-            <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900">
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    send();
-                  }
-                }}
-                rows={2}
-                placeholder={
-                  report
-                    ? "고치고 싶은 부분을 말해 주세요 (예: 선택지를 1안/2안으로 나눠 줘)"
-                    : "이슈를 물어보세요 (예: GS리테일 장애인 접근권 이슈 상황을 알려줘)"
-                }
-                className="max-h-32 min-h-[44px] flex-1 resize-none bg-transparent text-sm outline-none"
-              />
-              {running ? (
-                <button
-                  type="button"
-                  onClick={stop}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-zinc-700"
-                >
-                  중단
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => send()}
-                  disabled={!input.trim()}
-                  aria-label="보내기"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-40"
-                >
-                  <ArrowUp size={18} weight="bold" />
-                </button>
+
+            <div className="shrink-0 px-6 pb-4 pt-2">
+              {!running && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {hints.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => send(h)}
+                      className="rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+                    >
+                      {h}
+                    </button>
+                  ))}
+                </div>
               )}
+              <div className="flex items-end gap-2 rounded-2xl border border-slate-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900">
+                <textarea
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      send();
+                    }
+                  }}
+                  rows={2}
+                  placeholder={
+                    report
+                      ? "고치고 싶은 부분을 말해 주세요 (예: 선택지를 1안/2안으로 나눠 줘)"
+                      : "이슈를 물어보세요 (예: GS리테일 장애인 접근권 이슈 상황을 알려줘)"
+                  }
+                  className="max-h-32 min-h-[44px] flex-1 resize-none bg-transparent text-sm outline-none"
+                />
+                {running ? (
+                  <button
+                    type="button"
+                    onClick={stop}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-zinc-700"
+                  >
+                    중단
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => send()}
+                    disabled={!input.trim()}
+                    aria-label="보내기"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-40"
+                  >
+                    <ArrowUp size={18} weight="bold" />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        </section>
-      </main>
+          </section>
+        </main>
+      </div>
     </div>
   );
 }

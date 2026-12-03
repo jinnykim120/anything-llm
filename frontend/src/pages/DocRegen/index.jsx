@@ -537,7 +537,7 @@ export default function DocRegen() {
             <ArrowLeft size={12} /> 질문창으로 돌아가기
           </Link>
           <div className="mb-7 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-violet-600">
-            <Buildings size={15} weight="bold" /> 전사문서작성tool
+            <Buildings size={15} weight="bold" /> 정기문서 갱신 tool
           </div>
 
           {error && (

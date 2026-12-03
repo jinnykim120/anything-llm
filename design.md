@@ -61,7 +61,7 @@ primary UI language:
 | `--color-accent-soft` | `blue-50` / `blue-950/40` | | accent-tinted surfaces (active nav item, primary button ghost state) |
 | `--color-focus` | `ring-blue-500/30` | | focus rings, ≥3:1 contrast, never animated in |
 
-Violet (`violet-600`) stays reserved for the 전사문서작성tool (DocRegen)
+Violet (`violet-600`) stays reserved for the 정기문서 갱신 tool (DocRegen)
 feature as an intentional secondary accent — a different *tool*, not a
 competing brand color. Amber stays reserved for "필요 자료"/status warnings.
 

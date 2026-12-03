@@ -475,7 +475,7 @@ function WorkspaceArchiveSidebar({ slug }) {
           }`}
         >
           <Buildings size={16} weight="bold" />
-          전사문서작성tool
+          정기문서 갱신 tool
         </Link>
       </div>
 
