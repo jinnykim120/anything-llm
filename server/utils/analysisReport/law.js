@@ -6,12 +6,23 @@
 // 모델은 이 본문에 있는 조문·사건번호만 쓰고, 없는 것은 '미확인'으로 둔다.
 const { fetchBuffer } = require("./http");
 const { tokens } = require("./agencyBoards");
+const { cached, HOUR } = require("./apiCache");
 
 const BASE = "https://www.law.go.kr/DRF";
 const keyOf = () => process.env.LAW_API_OC || "";
 const hasLawKey = () => !!keyOf();
 
+// 법령·판례 본문은 잘 안 바뀌어 7일 저장본을 쓴다.
 async function call(path, params) {
+  return cached(
+    "law",
+    `${path}?${new URLSearchParams(params)}`,
+    7 * 24 * HOUR,
+    () => callRaw(path, params)
+  );
+}
+
+async function callRaw(path, params) {
   const qs = new URLSearchParams({ OC: keyOf(), type: "JSON", ...params });
   const { buffer } = await fetchBuffer(`${BASE}/${path}?${qs}`, {
     timeoutMs: 25000,

@@ -15,6 +15,7 @@ const { searchBoards } = require("./agencyBoards");
 const { hasKosisKey, collectKosis } = require("./kosis");
 const { hasLawKey, collectLaw } = require("./law");
 const { hasEcosKey, collectEcos } = require("./ecos");
+const { collectFtc } = require("./ftc");
 
 const AGENCIES = {
   통계청: {
@@ -305,6 +306,11 @@ async function collectOfficial(
       ecosItems.push(
         ...(await collectEcos(String(r.query).trim(), { tables: 2 }))
       );
+  // 공정위 요청이 있으면 의결서(국가법령정보)에서 최근 5년 과징금 부과 현황을 직접 집계해 붙인다.
+  const ftcItems =
+    hasLawKey() && requests.some((x) => x && x.agency === "공정위")
+      ? await collectFtc({ years: 5 })
+      : [];
   const batches = await Promise.all(
     requests
       .filter((r) => r && String(r.query || "").trim())
@@ -330,7 +336,7 @@ async function collectOfficial(
         ? await readResult(results[i], { attachBudget })
         : { ...results[i], date: "", body: null, attachments: [] }
     );
-  return [...kosisItems, ...ecosItems, ...lawItems, ...out];
+  return [...kosisItems, ...ecosItems, ...ftcItems, ...lawItems, ...out];
 }
 
 module.exports = {

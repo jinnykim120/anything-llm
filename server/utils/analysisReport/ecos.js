@@ -7,13 +7,26 @@
 // 값은 "기간 | 항목 | 값 단위" 한 줄씩의 표로 바꿔 통계 분석 단계가 그대로 읽게 한다. 모델은 값을 만들지 않는다.
 const { fetchBuffer } = require("./http");
 const { tokens } = require("./agencyBoards");
+const { cached, HOUR } = require("./apiCache");
 
 const BASE = "https://ecos.bok.or.kr/api";
 const keyOf = () => process.env.ECOS_API_KEY || "";
 const hasEcosKey = () => !!keyOf();
 const MAX_ROWS = 300;
 
+// 값(StatisticSearch·KeyStatisticList)은 6시간, 표·항목 목록은 24시간 저장해 둔다.
 async function call(path) {
+  const key = path
+    .split("/")
+    .map((p) => (p === keyOf() ? "KEY" : p))
+    .join("/");
+  const ttl = /^(StatisticSearch|KeyStatisticList)\//.test(path)
+    ? 6 * HOUR
+    : 24 * HOUR;
+  return cached("ecos", key, ttl, () => callRaw(path));
+}
+
+async function callRaw(path) {
   const { buffer } = await fetchBuffer(`${BASE}/${path}`, {
     timeoutMs: 30000,
     maxBytes: 20 * 1024 * 1024,
@@ -40,18 +53,66 @@ async function tableList() {
 }
 
 /** 질의 단어와 이름이 겹치는, 조회 가능한 통계표 (겹침 많은 순). */
+// 질문에서 쓰는 말과 한국은행 통계표 이름이 다른 경우(성장률 ↔ 국내총생산 등)를 이어 준다.
+const SYNONYMS = {
+  성장률: ["국내총생산", "GDP"],
+  경제성장: ["국내총생산", "GDP"],
+  gdp: ["국내총생산"],
+  경기: ["경기종합지수", "기업경기실사지수"],
+  기업경영: ["기업경영분석"],
+  영업이익: ["기업경영분석"],
+  매출: ["기업경영분석"],
+  금리: ["금리"],
+  기준금리: ["기준금리"],
+  물가: ["소비자물가지수"],
+  환율: ["환율"],
+  가계부채: ["가계신용"],
+};
+function expand(query) {
+  const base = tokens(query);
+  const extra = [];
+  for (const [k, v] of Object.entries(SYNONYMS))
+    if (String(query).toLowerCase().includes(k.toLowerCase())) extra.push(...v);
+  return [...new Set([...base, ...extra])];
+}
+
 function pickTables(rows, query, limit = 2) {
-  const toks = tokens(query);
-  return rows
+  const usable = rows
     .filter((r) => r.SRCH_YN === "Y")
+    .filter((r) => !/북한/.test(r.STAT_NAME) || /북한/.test(query))
+    .filter(
+      (r) =>
+        /국제|주요국|세계|해외/.test(query) ||
+        !/국제|주요국|세계/.test(r.STAT_NAME)
+    );
+  const chosen = [];
+  const add = (r) => {
+    if (r && !chosen.includes(r) && chosen.length < limit) chosen.push(r);
+  };
+  // 질문의 단어마다(동의어 포함) 이름이 겹치는 표를 하나씩 골라, 한 주제(금리)만 여러 개 뽑히지 않게 한다.
+  for (const t of tokens(query)) {
+    const words = [
+      t,
+      ...Object.entries(SYNONYMS)
+        .filter(([k]) => t.toLowerCase().includes(k.toLowerCase()))
+        .flatMap(([, v]) => v),
+    ];
+    const hits = usable
+      .filter((r) => words.some((w) => String(r.STAT_NAME).includes(w)))
+      .sort((a, b) => a.STAT_NAME.length - b.STAT_NAME.length);
+    add(hits.find((r) => !chosen.includes(r)));
+  }
+  // 모자라면 겹침 점수가 높은 순으로 채운다.
+  const toks = expand(query);
+  usable
     .map((r) => ({
       r,
       sc: toks.filter((t) => String(r.STAT_NAME).includes(t)).length,
     }))
     .filter((x) => x.sc > 0)
     .sort((a, b) => b.sc - a.sc)
-    .slice(0, limit)
-    .map((x) => x.r);
+    .forEach((x) => add(x.r));
+  return chosen;
 }
 
 const pad = (n, w = 2) => String(n).padStart(w, "0");
@@ -100,7 +161,7 @@ async function readTable(stat, query) {
       ?.StatisticItemList?.row || []
   ).filter((i) => i.CYCLE);
   if (!items.length) return null;
-  const toks = tokens(query);
+  const toks = expand(query);
   const scored = items
     .map((i, idx) => ({
       i,
@@ -204,4 +265,4 @@ async function collectEcos(query, { tables = 2 } = {}) {
   return out;
 }
 
-module.exports = { hasEcosKey, collectEcos, pickTables, startFor };
+module.exports = { hasEcosKey, collectEcos, pickTables, startFor, expand };

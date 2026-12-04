@@ -39,3 +39,5 @@ yarn-error.log
 sslcert
 
 usage-log/
+storage/api-cache/*
+storage/ftc-decisions.json

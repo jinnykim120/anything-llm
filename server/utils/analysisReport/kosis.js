@@ -9,6 +9,7 @@
 // 시계열을 그대로 뽑아 계산할 수 있다. 모델은 값을 만들지 않는다.
 const { fetchBuffer } = require("./http");
 const { tokens } = require("./agencyBoards");
+const { cached, HOUR } = require("./apiCache");
 
 const BASE = "https://kosis.kr/openapi";
 const MAX_ROWS = 400;
@@ -17,7 +18,13 @@ const MAX_TEXT_CHARS = 9000;
 const keyOf = () => process.env.KOSIS_API_KEY || "";
 const hasKosisKey = () => !!keyOf();
 
+// 같은 조회는 24시간 저장본을 쓴다 (인증키는 저장 키에서 뺀다).
 async function call(url) {
+  const key = url.replace(/apiKey=[^&]+/, "apiKey=KEY");
+  return cached("kosis", key, 24 * HOUR, () => callRaw(url));
+}
+
+async function callRaw(url) {
   // 값 응답은 수 MB 가 될 수 있어 본문을 자르지 않는 내려받기를 쓴다 (잘리면 JSON 이 깨진다).
   const { buffer } = await fetchBuffer(url, {
     timeoutMs: 40000,
