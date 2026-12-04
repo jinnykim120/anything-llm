@@ -799,38 +799,61 @@ async function* runChatTurn({
     step: "plan",
     message: "요청을 분석하고 고칠 부분을 정하는 중…",
   };
-  const planText = await complete(
-    LLMConnector,
+  const planSystemText =
     typeof profile.planSystem === "function"
       ? profile.planSystem(format)
-      : profile.planSystem,
-    [
-      `[기준 날짜] ${asOf}`,
-      `[현재 제목] ${current.title || "(없음)"}`,
-      `[${profile.outlineLabel}]\n${outlineText(sections)}`,
-      `[이미 모아 둔 근거] ${profile.evidenceDigest(evidence)}`,
-      context ? `[이 문서를 만들게 된 채팅 내용]\n${context}` : "",
-      pinned.length
-        ? `[사용자가 이번에 직접 지정한 내부 자료 — 이 자료를 요청대로 연결·분석해 반영할 절을 고르세요]\n${pinned
-            .map(
-              (p) =>
-                `- ${p.title}: ${String(p.text || "")
-                  .replace(/\s+/g, " ")
-                  .slice(0, 700)}`
-            )
-            .join("\n")}`
-        : "",
-      (evidence.pinned || []).length
-        ? `[앞서 지정했던 내부 자료] ${(evidence.pinned || []).map((p) => p.title).join(" / ")}`
-        : "",
-      `[지금까지의 대화]\n${historyText(history)}`,
-      `[새 요청]\n${request}`,
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-    0.1
+      : profile.planSystem;
+  const planUser = [
+    `[기준 날짜] ${asOf}`,
+    `[현재 제목] ${current.title || "(없음)"}`,
+    `[${profile.outlineLabel}]\n${outlineText(sections)}`,
+    `[이미 모아 둔 근거] ${profile.evidenceDigest(evidence)}`,
+    context ? `[이 문서를 만들게 된 채팅 내용]\n${context}` : "",
+    pinned.length
+      ? `[사용자가 이번에 직접 지정한 내부 자료 — 이 자료를 요청대로 연결·분석해 반영할 절을 고르세요]\n${pinned
+          .map(
+            (p) =>
+              `- ${p.title}: ${String(p.text || "")
+                .replace(/\s+/g, " ")
+                .slice(0, 700)}`
+          )
+          .join("\n")}`
+      : "",
+    (evidence.pinned || []).length
+      ? `[앞서 지정했던 내부 자료] ${(evidence.pinned || []).map((p) => p.title).join(" / ")}`
+      : "",
+    `[지금까지의 대화]\n${historyText(history)}`,
+    `[새 요청]\n${request}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  // 모델이 JSON 을 깨뜨리거나(따옴표 등) 빈 계획을 내는 경우가 가끔 있어 한 번 더 시도한다.
+  const planUsable = (p) =>
+    !!p &&
+    ((Array.isArray(p.edits) && p.edits.length > 0) ||
+      !!p.stats?.needed ||
+      (sections.length > 0 && !!String(p.reply || "").trim()));
+  let plan = extractJson(
+    await complete(LLMConnector, planSystemText, planUser, 0.1)
   );
-  const plan = extractJson(planText) || {};
+  if (!planUsable(plan)) {
+    plan = extractJson(
+      await complete(
+        LLMConnector,
+        planSystemText,
+        `${planUser}\n\n[주의] 이전 답이 올바른 JSON 이 아니거나 비어 있었습니다. 설명 없이 JSON 객체 하나만 답하고, 문자열 안의 따옴표는 이스케이프(\\")하거나 쓰지 마세요. 처음 요청이면 edits 를 반드시 채우세요.`,
+        0.1
+      )
+    );
+  }
+  if (!planUsable(plan)) {
+    yield {
+      type: "error",
+      error:
+        "요청을 계획으로 바꾸지 못했습니다. 잠시 뒤 다시 보내 주세요(질문을 조금 줄여 쓰면 더 잘 됩니다).",
+    };
+    return;
+  }
   const edits = (Array.isArray(plan.edits) ? plan.edits : [])
     .filter((e) => e && String(e.heading || "").trim())
     .map((e) => ({
