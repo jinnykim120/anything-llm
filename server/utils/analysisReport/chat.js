@@ -381,6 +381,7 @@ const PLAN_BASE = [
   "- 사내 자료는 대부분 자사가 쓴 글(지속가능경영보고서·보도자료·수상 소개 등)이라 자사에 유리하게 쓰여 있습니다. 이 보고서는 당사의 문제와 방향을 판단하는 데 쓰이므로, research 에 당사에 불리하거나 비판적인 시각을 찾는 검색어를 반드시 하나 이상 넣으세요(예: 논란·비판·소송·제재·미이행·피해·반대·문제점·격차).",
   "- 통계 수치·처분·의결·판결·법령처럼 기관이 낸 원자료가 필요한 요청은 뉴스만으로 확정하지 말고 research.official 에 기관과 검색어를 넣으세요. 검색어는 그 기관 자료 제목에 나올 짧은 단어(2~4개)로 쓰세요. 기관: 통계청(통계·조사), 공정위(공정거래 처분·의결), 개인정보위(개인정보 처분·과징금), 법원(판결), 법제처(법령), 한국은행(금리·물가·경제 지표), 정부(그 밖의 부처·정책).",
   "- stats.needed 는 추세·예측, 집단 간 차이 검정, 상관·회귀, 시뮬레이션처럼 계산이 실제로 있어야 답할 수 있는 요청일 때만 true 입니다. 수치를 인용하거나 표로 정리하는 정도는 false 입니다. 필요 없으면 stats 는 생략하세요.",
+  "- NEXUS 가 직접 조회하는 데이터: 통계청 KOSIS(산업·고용·물가·기업경영분석 등 통계표), 한국은행 ECOS(국내총생산·성장률·기준금리·환율·물가·기업경영분석), 공정위 의결서(최근 5년 연도·유형별 과징금 집계 — official 에 공정위를 넣으면 자동), 국가법령정보(법령 조문·법원 판례), 사내 아카이브. 필요한 값이 이 중 어디에 있을지 먼저 떠올려 research.official 의 기관·검색어(예: 한국은행 '국내총생산 기준금리', 통계청 '기업경영분석 매출액 영업이익률')를 구체적으로 채우세요. '자료가 없다'로 끝내지 말고 대체 지표도 함께 찾게 하세요.",
   "- 수치가 바뀌는 수정이면 '검토 체크'가 있을 때 그 절도 rewrite 에 포함하세요.",
   "- 사용자가 범위를 정하면(예: '대응 방안은 빼 줘') 그 범위를 넘지 마세요.",
 ].join("\n");
@@ -557,6 +558,48 @@ async function writeBalanceCheck({
   return demoteHeadings(
     scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, ""))
   ).trim();
+}
+
+const GAP_SYSTEM = [
+  "통계 분석에 필요한 값이 근거에 부족하다는 결과가 나왔습니다. 부족한 값을 채울 추가 조사 계획을 JSON 하나로만 답하세요.",
+  '{ "news": ["..."], "official": [{ "agency": "통계청 | 한국은행 | 공정위 | 법원 | 법제처 | 개인정보위 | 정부", "query": "..." }], "web": ["..."], "global": ["..."], "internal": ["..."] }',
+  "- NEXUS 가 직접 조회하는 곳: 통계청 KOSIS(통계표), 한국은행 ECOS(국내총생산·기준금리·환율·물가·기업경영분석), 공정위 의결서(과징금 연도별 집계, 이미 있으면 다시 넣지 않음), 국가법령정보, 사내 아카이브.",
+  "- 부족하다고 한 값마다 어디서 찾을지 정해 구체적인 검색어를 쓰세요. 같은 값이 없으면 대체 지표(업종 평균, 상장사 공시 실적, 다른 기간)를 찾는 검색어도 넣으세요.",
+  "- 이미 모아 둔 자료와 같은 검색어는 쓰지 마세요. 항목은 5개 이내로 줄이세요.",
+].join("\n");
+
+async function planGapResearch({
+  LLMConnector,
+  request,
+  missing,
+  evidence,
+  profile,
+}) {
+  const text = await complete(
+    LLMConnector,
+    GAP_SYSTEM,
+    [
+      `[요청]\n${request}`,
+      `[부족하다고 나온 값]\n${missing}`,
+      `[이미 모아 둔 근거] ${profile.evidenceDigest(evidence)}`,
+    ].join("\n\n"),
+    0.1
+  );
+  const r = extractJson(text);
+  if (!r) return null;
+  const list = (v) => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
+  const official = (Array.isArray(r.official) ? r.official : []).filter(
+    (o) => o && o.agency && o.query
+  );
+  const plan = {
+    news: list(r.news).slice(0, 2),
+    official: official.slice(0, 4),
+    web: list(r.web).slice(0, 2),
+    global: list(r.global).slice(0, 2),
+    internal: list(r.internal).slice(0, 2),
+  };
+  const any = Object.values(plan).some((v) => v.length);
+  return any ? plan : null;
 }
 
 // ------------------------------------------------------------------ 프로필
@@ -951,6 +994,57 @@ async function* runChatTurn({
       pinned,
       sections,
     });
+  // 값이 부족하다는 결과가 나오면 "자료 없음"으로 끝내지 않고, 부족한 값을 채울 자료를 더 찾아(최대 2번) 다시 계산한다.
+  // 마지막 시도는 가진 값으로 가능한 분석(기간이 짧으면 추세·비교 등)을 하도록 조건을 풀어 준다.
+  for (
+    let round = 1;
+    round <= 2 && statsOutcome && !statsOutcome.ok && statsOutcome.missing;
+    round++
+  ) {
+    yield {
+      type: "progress",
+      step: "gap",
+      message: `부족한 자료를 더 찾는 중 (${round}/2)…`,
+    };
+    let gapPlan = null;
+    try {
+      gapPlan = await planGapResearch({
+        LLMConnector,
+        request,
+        missing: statsOutcome.missing,
+        evidence: nextEvidence,
+        profile,
+      });
+    } catch (e) {
+      console.error(`[analysisReport] 보완 조사 계획 실패: ${e.message}`);
+    }
+    if (gapPlan) {
+      const more = yield* profile.research({
+        workspace,
+        LLMConnector,
+        plan: { research: gapPlan },
+        evidence: nextEvidence,
+        request,
+      });
+      nextEvidence = assignIds({ ...more, pinned: nextEvidence.pinned });
+    }
+    statsOutcome = yield* profile.stats.run({
+      LLMConnector,
+      request,
+      statsPlan,
+      statsMode:
+        round === 2
+          ? {
+              ...statsMode,
+              note: `${statsMode.note || ""} 일부 값이 없어도 근거 자료에 있는 값으로 가능한 분석(기간이 짧으면 추세·증감 비교, 표본이 작으면 기술통계)을 하고, 한계는 결과에 밝힐 것.`.trim(),
+            }
+          : statsMode,
+      evidence: nextEvidence,
+      pinned,
+      sections,
+    });
+    if (!gapPlan) break;
+  }
   // 계산이 끝난 통계 결과는 다른 절을 쓸 때도 숫자 근거로 읽을 수 있게 지정 자료처럼 함께 준다
   // (출처 번호를 받아 본문에서 [P7] 로 가리킬 수 있다).
   let statsRef = null;

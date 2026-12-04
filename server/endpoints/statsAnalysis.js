@@ -101,8 +101,9 @@ function buildExtractMessages({
     [
       "당신은 통계 분석 요청에서 실제 계산에 쓸 파라미터를 뽑아내는 보조자입니다.",
       "아래 '근거 자료'에 실제로 나와 있는 숫자만 사용하십시오 — 근거에 없는",
-      "수치를 지어내지 마십시오. 근거에 필요한 숫자가 부족하면 data/params를",
-      '채우지 말고 대신 최상위에 "missing_data": "어떤 자료가 더 필요한지 설명"을 넣으십시오.',
+      "수치를 지어내지 마십시오. 일부 값만 있어도 가진 값으로 할 수 있는 분석(기간이 짧으면 추세·비교,",
+      "표본이 작으면 기술통계와 방향성 확인)을 하십시오. 핵심 변수가 근거에 전혀 없어 계산 자체가 불가능할 때만",
+      'data/params를 채우지 말고 최상위에 "missing_data": "어떤 자료가 더 필요한지 설명"을 넣으십시오.',
       isAuto
         ? '아래 방법 목록 중 사용자 목적에 가장 적합한 것을 하나 골라 "method" 키에 넣으십시오.'
         : `분석 방법은 이미 "${method}"(${METHOD_SCHEMAS[method]?.label})로 정해져 있습니다 — "method" 키에 그대로 넣으십시오.`,
@@ -117,7 +118,7 @@ function buildExtractMessages({
 
   const user = [
     `## 사용자 요청\n${instruction}`,
-    `## 근거 자료(문서 초안/답변 내용)\n${String(sourceText || "").slice(0, 6000)}`,
+    `## 근거 자료(문서 초안/답변 내용)\n${String(sourceText || "").slice(0, 30000)}`,
     uploadedDataBlock(
       uploadedData,
       `${instruction} ${String(sourceText || "").slice(0, 2000)}`

@@ -1,3 +1,7 @@
+// 실제 서버의 API 저장본이 테스트에 섞이지 않게 임시 폴더를 쓴다.
+process.env.NEXUS_API_CACHE = require("fs").mkdtempSync(
+  require("path").join(require("os").tmpdir(), "nx-api-cache-")
+);
 const mockBuffer = jest.fn();
 jest.mock("../../../utils/analysisReport/http", () => ({
   fetchBuffer: mockBuffer,
