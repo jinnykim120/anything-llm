@@ -32,6 +32,7 @@ import { ArchiveDocPickerModal } from "@/components/WorkspaceChat/ChatContainer/
 import Workspace from "@/models/workspace";
 import showToast from "@/utils/toast";
 import StatsChoiceCard from "./StatsChoiceCard";
+import ExternalDataSources from "../Main/ExternalDataSources";
 import { buildReportHtml } from "./reportHtml";
 import {
   documentToHtml,
@@ -785,6 +786,12 @@ export default function AnalysisReport() {
                   사내 자료는 잠금 폴더 밖의 일반 문서만 쓰고, 근거가 없는
                   항목은 &quot;미확인&quot;으로 표시합니다.
                 </p>
+                <div className="mt-3 w-full max-w-2xl">
+                  <p className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                    자료를 가져오는 곳
+                  </p>
+                  <ExternalDataSources compact />
+                </div>
               </div>
             )}
           </section>

@@ -5,6 +5,7 @@ import useLogo from "@/hooks/useLogo";
 import Workspace from "@/models/workspace";
 import paths from "@/utils/paths";
 import OntologySection from "./OntologySection";
+import ExternalDataSources from "./ExternalDataSources";
 
 const ARCHIVE_SLUG = "archive-full";
 
@@ -515,6 +516,17 @@ export default function LandingPage() {
           </p>
           <div className="mt-8">
             <OntologySection />
+          </div>
+          <h3 className="mt-12 text-lg font-semibold tracking-[-0.02em] text-slate-950 light:text-slate-950 dark:text-white">
+            연결된 외부 데이터
+          </h3>
+          <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-600 light:text-slate-600 dark:text-zinc-400">
+            분석보고서가 근거를 찾을 때 아래 공식 데이터를 직접 조회합니다.
+            보고서 안의 출처 번호에 마우스를 올리면 어느 자료인지 볼 수
+            있습니다.
+          </p>
+          <div className="mt-4">
+            <ExternalDataSources />
           </div>
         </div>
       </section>
