@@ -111,6 +111,7 @@ function analysisReportEndpoints(app) {
           pinnedDocIds = [],
           uploadedDocs = [],
           statsMode = null,
+          format = "free",
         } = reqBody(request);
         const workspace = response.locals.workspace;
         const LLMConnector = getLLMProvider({
@@ -134,6 +135,7 @@ function analysisReportEndpoints(app) {
               }
             : null;
         for await (const event of runChatTurn({
+          format: format === "module" ? "module" : "free",
           statsMode: stats,
           pinned: [...pinnedResult.docs, ...uploaded],
           workspace,

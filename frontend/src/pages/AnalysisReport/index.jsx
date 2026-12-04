@@ -37,6 +37,7 @@ import {
   documentToHtml,
   documentToMarkdown,
   prepareHtmlForWord,
+  stripRefTags,
 } from "./exportUtils";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -72,6 +73,8 @@ export default function AnalysisReport() {
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState(null); // {markdown, title, draftId}
   const [evidence, setEvidence] = useState({ news: [], internal: [] });
+  // 보고서 양식: null(아직 안 고름) | "module"(정해 둔 절 구조) | "free"(요청에 맞춘 표·그래프 중심)
+  const [format, setFormat] = useState(null);
   const [versions, setVersions] = useState([]); // {label, markdown, title, note}
   const [busy, setBusy] = useState(null); // "docx" | "pptx"
   const iframeRef = useRef(null);
@@ -141,9 +144,10 @@ export default function AnalysisReport() {
             markdown: report.markdown,
             title: report.title,
             asOf,
+            refs: evidence?.refs,
           })
         : "",
-    [report?.markdown, report?.title]
+    [report?.markdown, report?.title, evidence?.refs]
   );
 
   // 보고서가 만들어지면 원고(.md)와 같은 비공개 폴더에 HTML 도 함께 둔다.
@@ -179,7 +183,7 @@ export default function AnalysisReport() {
 
   const historyOf = (list) =>
     list
-      .filter((m) => m.text && !m.error && !m.choice)
+      .filter((m) => m.text && !m.error && !m.choice && !m.formatChoice)
       .map((m) => ({
         role: m.role,
         text: m.pinned?.length
@@ -192,7 +196,14 @@ export default function AnalysisReport() {
    * keep: 화면에 이미 있는 대화 앞부분(이 뒤에 새 답변 말풍선을 붙인다)
    * statsMode: 통계 분석을 함께 할지에 대한 사용자의 선택 (처음에는 null → 필요하면 서버가 묻는다)
    */
-  function runTurn({ message, keep, history, payload, statsMode = null }) {
+  function runTurn({
+    message,
+    keep,
+    history,
+    payload,
+    statsMode = null,
+    fmt = format,
+  }) {
     const markdown = currentMarkdown();
     setRunning(true);
     setMessages([
@@ -210,6 +221,7 @@ export default function AnalysisReport() {
         pinnedDocIds: payload.pinnedDocIds,
         uploadedDocs: payload.uploadedDocs,
         statsMode,
+        format: fmt || "free",
       },
       (event) => {
         if (event.type === "progress")
@@ -289,7 +301,35 @@ export default function AnalysisReport() {
     setInput("");
     setPinnedDocs([]);
     chatUploads.clear();
+    if (!format) {
+      // 처음 요청이면 양식부터 고르게 한다 — 서버는 고른 뒤에 부른다.
+      setMessages([
+        ...messages,
+        userMessage,
+        {
+          role: "assistant",
+          text: "어떤 양식으로 만들까요?",
+          formatChoice: { message, history, payload },
+        },
+      ]);
+      return;
+    }
     runTurn({ message, keep: [...messages, userMessage], history, payload });
+  }
+
+  /** 양식 선택 버튼 — 고른 양식으로 처음 요청을 보내고, 이후 요청도 같은 양식을 쓴다. */
+  function answerFormat(index, fmt) {
+    if (running) return;
+    const req = messages[index]?.formatChoice;
+    if (!req) return;
+    setFormat(fmt);
+    runTurn({
+      message: req.message,
+      keep: messages.slice(0, index),
+      history: req.history,
+      payload: req.payload,
+      fmt,
+    });
   }
 
   /** 통계 분석 선택 카드에서 고른 값으로, 같은 요청을 다시 보낸다 (사용자 말풍선은 그대로 두고 답변만 바꾼다). */
@@ -328,16 +368,18 @@ export default function AnalysisReport() {
     asOf,
     messages: messages
       .filter((m) => !m.pending)
-      .map(({ role, text, steps, changed, error, pinned }) => ({
+      .map(({ role, text, steps, changed, error, pinned, formatChoice }) => ({
         role,
         text,
         steps,
         changed,
         error,
         pinned,
+        formatChoice,
       })),
     markdown: over.markdown ?? report?.markdown ?? "",
     evidence,
+    format,
     versions: over.versions ?? versions,
     draftId: report?.draftId,
   });
@@ -347,6 +389,8 @@ export default function AnalysisReport() {
     setSessionId(id);
     setMessages(data.messages || []);
     setEvidence(data.evidence || { news: [], internal: [] });
+    // 양식 기록이 없는 예전 이력은 자유 양식으로 이어 쓴다.
+    setFormat(data.format || (data.markdown ? "free" : null));
     setVersions(data.versions || []);
     setAsOf(data.asOf || today());
     setReport(
@@ -398,6 +442,7 @@ export default function AnalysisReport() {
     setSessionId(id);
     setMessages([]);
     setReport(null);
+    setFormat(null);
     setEvidence({ news: [], internal: [] });
     setVersions([]);
     setInput("");
@@ -449,7 +494,7 @@ export default function AnalysisReport() {
       refreshSessions();
     }, 500);
     return () => clearTimeout(timer);
-  }, [messages, report, versions, evidence, running]);
+  }, [messages, report, versions, evidence, running, format]);
 
   function restore(label) {
     const v = versions.find((x) => x.label === label);
@@ -507,7 +552,7 @@ export default function AnalysisReport() {
     setBusy("pptx");
     try {
       const slides = await Workspace.analysisReportSlides(slug, {
-        markdown: documentToMarkdown(doc),
+        markdown: stripRefTags(documentToMarkdown(doc)),
         title: currentTitle(doc),
       });
       if (!slides?.success)
@@ -815,6 +860,30 @@ export default function AnalysisReport() {
                           ))}
                         </ul>
                       )}
+                      {m.formatChoice &&
+                        !format &&
+                        i === messages.length - 1 && (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={running}
+                              onClick={() => answerFormat(i, "module")}
+                              title="요약 + 이슈 배경, 법령·제도·판례, 사내 연계, 당사 관계성과 리스크, 선택지 비교, 검토 체크"
+                              className="rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50 dark:border-sky-800 dark:bg-zinc-900 dark:text-sky-300"
+                            >
+                              모듈양식으로 만들기
+                            </button>
+                            <button
+                              type="button"
+                              disabled={running}
+                              onClick={() => answerFormat(i, "free")}
+                              title="요청에 맞춰 절을 정하고 표·그래프를 중심으로, 기사 외 자료도 넓게 찾습니다"
+                              className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                            >
+                              자유양식으로 만들기
+                            </button>
+                          </div>
+                        )}
                       {m.choice && i === messages.length - 1 && (
                         <StatsChoiceCard
                           choice={m.choice}

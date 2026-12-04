@@ -29,7 +29,9 @@ function parseNewsRss(xml = "") {
   const items = [];
   for (const [, block] of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
     const pick = (tag) => {
-      const m = block.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+      const m = block.match(
+        new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`)
+      );
       return m
         ? decodeEntities(m[1].replace(/<!\[CDATA\[|\]\]>/g, "").trim())
         : "";

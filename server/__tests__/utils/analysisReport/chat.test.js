@@ -230,12 +230,14 @@ describe("runChatTurn", () => {
       }),
       "리스크 본문",
       "| 구분 | 실행 시 | 미실행 시 |\n|---|---|---|\n| 비용 | 미확인 | 미확인 |",
+      "**핵심:** 자사 자료 위주\n\n| 쟁점 | 자사 | 외부 | 근거 | 보강 |\n|---|---|---|---|---|\n| a | b | c | d | e |",
     ]);
     const events = await collect(
       runChatTurn({
         workspace: { slug: "w" },
         LLMConnector: llm,
         message: "리스크도 넣어줘",
+        format: "module",
         markdown,
         asOf,
       })
@@ -249,6 +251,7 @@ describe("runChatTurn", () => {
       "1. 이슈 배경",
       "2. 법령·제도·판례",
       "3. 당사 관계성과 리스크",
+      "4. 관점 점검",
     ]);
   });
 

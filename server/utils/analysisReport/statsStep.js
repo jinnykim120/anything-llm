@@ -98,14 +98,14 @@ function statsInputTable(outcome) {
 }
 
 /** "통계 분석" 절 본문. */
-function statsSectionBody(outcome) {
+function statsSectionBody(outcome, refTag = null) {
   const demoted = String(outcome.revised || "")
     .split("\n")
     .map((l) => (/^#{1,2}\s/.test(l) ? l.replace(/^#{1,2}\s+/, "### ") : l))
     .join("\n")
     .trim();
   return [
-    `**분석 방법:** ${outcome.methodLabel} (값은 파이썬 통계 라이브러리로 계산)`,
+    `**분석 방법:** ${outcome.methodLabel} (값은 파이썬 통계 라이브러리로 계산)${refTag ? ` [${refTag}]` : ""}`,
     statsChartBlock(outcome),
     demoted,
     statsInputTable(outcome),

@@ -13,6 +13,7 @@ const { fetchText, htmlToText } = require("./research");
 const { fetchBuffer } = require("./http");
 const { searchBoards } = require("./agencyBoards");
 const { hasKosisKey, collectKosis } = require("./kosis");
+const { hasLawKey, collectLaw } = require("./law");
 
 const AGENCIES = {
   통계청: {
@@ -284,6 +285,14 @@ async function collectOfficial(
       kosisItems.push(
         ...(await collectKosis(String(r.query).trim(), { tables: 2 }))
       );
+  // 법원·법제처 요청은 국가법령정보 API(키가 있을 때)로 조문·판례 본문을 먼저 읽는다.
+  const lawReqs = requests.filter(
+    (x) =>
+      x &&
+      (x.agency === "법원" || x.agency === "법제처") &&
+      String(x.query || "").trim()
+  );
+  const lawItems = hasLawKey() ? await collectLaw(lawReqs) : [];
   const batches = await Promise.all(
     requests
       .filter((r) => r && String(r.query || "").trim())
@@ -309,7 +318,7 @@ async function collectOfficial(
         ? await readResult(results[i], { attachBudget })
         : { ...results[i], date: "", body: null, attachments: [] }
     );
-  return [...kosisItems, ...out];
+  return [...kosisItems, ...lawItems, ...out];
 }
 
 module.exports = {

@@ -10,6 +10,10 @@
 // 내용도 그 markdown 에 담겨 오므로, 다음 턴이 그 위에서 이어진다.
 const { collectNews } = require("./research");
 const { collectOfficial } = require("./official");
+const { collectWide } = require("./wide");
+const { assignIds } = require("./refs");
+const { writingStyleBlock } = require("../prompts/writingStyle");
+const writingStyleBlockSafe = () => writingStyleBlock({ charts: false });
 const { METHOD_SCHEMAS } = require("../stats/methodSchemas");
 const {
   methodList,
@@ -28,11 +32,13 @@ const {
 
 const BANNER = "내부 분석 자료 · 법무 검토 전 · 외부 공유 금지";
 const SUMMARY_HEADING = "요약";
+const BALANCE_HEADING = "관점 점검";
 const MIN_SECTIONS_FOR_SUMMARY = 3;
 const MAX_HISTORY_TURNS = 14;
 const EVIDENCE_NEWS_MAX = 14;
 const EVIDENCE_INTERNAL_MAX = 24;
 const EVIDENCE_OFFICIAL_MAX = 10;
+const EVIDENCE_WEB_MAX = 14;
 
 // ------------------------------------------------------------------ markdown ↔ 절
 /** "# 제목 / > 배너 / ## 절…" 형태의 markdown 을 제목과 절 목록으로 나눈다. */
@@ -91,24 +97,37 @@ function renumber(sections) {
 }
 
 // ------------------------------------------------------------------ 근거 저장소
-function mergeEvidence(prev = {}, news = [], internal = [], official = []) {
-  const oldNews = Array.isArray(prev.news) ? prev.news : [];
-  const oldInternal = Array.isArray(prev.internal) ? prev.internal : [];
-  const oldOfficial = Array.isArray(prev.official) ? prev.official : [];
+function mergeEvidence(
+  prev = {},
+  news = [],
+  internal = [],
+  official = [],
+  web = []
+) {
+  const base = assignIds(prev);
+  const oldNews = base.news;
+  const oldInternal = base.internal;
+  const oldOfficial = base.official;
+  const oldWeb = base.web;
   const seenN = new Set(oldNews.map((n) => n.title));
   const seenI = new Set(oldInternal.map((p) => String(p.text).slice(0, 120)));
   const seenO = new Set(oldOfficial.map((o) => o.link));
+  const seenW = new Set(oldWeb.map((w) => `${w.kind}|${w.title}`));
   const addNews = news
     .filter((n) => !seenN.has(n.title))
     .map((n) => ({
       title: n.title,
       date: n.date,
       source: n.source,
+      link: n.link || "",
       body: n.body ? n.body.slice(0, 1800) : null,
     }));
   const addInternal = internal
     .filter((p) => !seenI.has(String(p.text).slice(0, 120)))
-    .map((p) => ({ text: String(p.text).slice(0, 1200) }));
+    .map((p) => ({
+      title: p.docTitle || p.title || "",
+      text: String(p.text).slice(0, 1200),
+    }));
   const addOfficial = official
     .filter((o) => o.link && !seenO.has(o.link))
     .map((o) => ({
@@ -122,12 +141,23 @@ function mergeEvidence(prev = {}, news = [], internal = [], official = []) {
         text: String(a.text || "").slice(0, 6000),
       })),
     }));
-  return {
-    ...prev,
+  const addWeb = web
+    .filter((w) => !seenW.has(`${w.kind}|${w.title}`))
+    .map((w) => ({
+      kind: w.kind,
+      title: w.title,
+      source: w.source || "",
+      date: w.date || "",
+      link: w.link || "",
+      body: w.body ? String(w.body).slice(0, 1500) : null,
+    }));
+  return assignIds({
+    ...base,
     news: [...addNews, ...oldNews].slice(0, EVIDENCE_NEWS_MAX),
     internal: [...addInternal, ...oldInternal].slice(0, EVIDENCE_INTERNAL_MAX),
     official: [...addOfficial, ...oldOfficial].slice(0, EVIDENCE_OFFICIAL_MAX),
-  };
+    web: [...addWeb, ...oldWeb].slice(0, EVIDENCE_WEB_MAX),
+  });
 }
 
 function newsText(evidence) {
@@ -135,7 +165,7 @@ function newsText(evidence) {
   if (!list.length) return "(외부 뉴스 근거 없음 — 외부 사실은 '미확인')";
   return list
     .map((n, i) => {
-      const head = `[외부 ${i + 1}] ${n.date || "날짜 미상"} · ${n.source || "매체 미상"} · ${n.title}`;
+      const head = `[${n.id || `N${i + 1}`}] (제3자·언론) ${n.date || "날짜 미상"} · ${n.source || "매체 미상"} · ${n.title}`;
       return n.body
         ? `${head}\n${n.body}`
         : `${head}\n(원문을 읽지 못함 — 제목 수준의 정보만 사용)`;
@@ -154,7 +184,7 @@ function officialText(evidence) {
       } catch {
         /* 주소 없음 */
       }
-      const head = `[공식 ${i + 1}] ${o.agency} · ${o.date || "날짜 미상"} · ${o.title}${host ? ` (${host})` : ""}`;
+      const head = `[${o.id || `O${i + 1}`}] (제3자·공식) ${o.agency} · ${o.date || "날짜 미상"} · ${o.title}${host ? ` (${host})` : ""}`;
       const body = o.body
         ? `\n${o.body}`
         : "\n(본문을 읽지 못함 — 제목 수준의 정보만 사용)";
@@ -166,21 +196,52 @@ function officialText(evidence) {
     .join("\n\n");
 }
 
+/**
+ * 사내 자료가 "자사가 스스로를 소개·홍보하는 글"인지 제목으로 가늠한다 (지속가능경영보고서·보도자료·수상 소개 등).
+ * 이런 자료의 평가·성과 서술은 사실이 아니라 자사 주장이므로, 모델에게 그렇게 알려 준다.
+ */
+const SELF_PROMOTING =
+  /지속가능|ESG|보도자료|수상|선정|공적|CEO|브랜드|홍보|사업보고서|IR|성과|우수/i;
+function isSelfPromoting(title = "") {
+  return SELF_PROMOTING.test(String(title));
+}
+
 function internalText(evidence) {
   const list = evidence.internal || [];
   if (!list.length)
     return "(사내 아카이브에서 관련 대목을 찾지 못함 — 사내 수치는 '미확인')";
-  return list.map((p, i) => `[사내 ${i + 1}]\n${p.text}`).join("\n\n");
+  return list
+    .map((p, i) => {
+      const nature = isSelfPromoting(p.title)
+        ? "(자사 작성·홍보성 — 평가·성과는 자사 주장)"
+        : "(자사 작성)";
+      return `[${p.id || `I${i + 1}`}] ${nature}${p.title ? ` ${p.title}` : ""}\n${p.text}`;
+    })
+    .join("\n\n");
+}
+
+function webText(evidence) {
+  const list = evidence.web || [];
+  if (!list.length) return "";
+  return list
+    .map((w, i) => {
+      const head = `[${w.id || `W${i + 1}`}] ${w.kind}${w.source ? ` · ${w.source}` : ""}${w.date ? ` · ${w.date}` : ""} · ${w.title}`;
+      return w.body
+        ? `${head}\n${w.body}`
+        : `${head}\n(본문 없음 — 제목 수준의 정보만 사용)`;
+    })
+    .join("\n\n");
 }
 
 function evidenceFor(kind, evidence) {
   if (kind === "none") return "";
   const official = officialText(evidence);
-  // 공식 자료는 외부 근거이므로 news·both 에 함께 담는다 (수치는 공식 자료를 우선한다).
+  const web = webText(evidence);
+  // 공식 자료·웹 자료는 외부 근거이므로 news·both 에 함께 담는다 (수치는 공식 자료를 우선한다).
   if (kind === "news")
-    return [official, newsText(evidence)].filter(Boolean).join("\n\n");
+    return [official, newsText(evidence), web].filter(Boolean).join("\n\n");
   if (kind === "internal") return internalText(evidence);
-  return [official, newsText(evidence), internalText(evidence)]
+  return [official, newsText(evidence), web, internalText(evidence)]
     .filter(Boolean)
     .join("\n\n");
 }
@@ -220,14 +281,20 @@ const PINNED_KEEP_MAX = 6;
 
 /** 앞서 지정한 자료와 이번에 지정한 자료를 합친다 (제목 기준, 최근 것이 앞). */
 function mergePinned(prev = [], now = []) {
-  const kept = (Array.isArray(prev) ? prev : []).map((p) => ({
+  const keep = (p) => ({
+    ...(p.id ? { id: p.id } : {}),
+    ...(p.kind ? { kind: p.kind } : {}),
     title: p.title,
     text: String(p.text || "").slice(0, PINNED_KEPT_CHARS),
-  }));
-  const fresh = now.map((p) => ({
-    title: p.title,
-    text: String(p.text || "").slice(0, PINNED_KEPT_CHARS),
-  }));
+  });
+  const keptPrev = new Map(
+    (Array.isArray(prev) ? prev : []).map((p) => [p.title, p])
+  );
+  const kept = (Array.isArray(prev) ? prev : []).map(keep);
+  // 같은 제목을 다시 지정하면 번호(id)를 그대로 이어 쓴다.
+  const fresh = now.map((p) =>
+    keep({ ...p, id: p.id || keptPrev.get(p.title)?.id })
+  );
   const seen = new Set(fresh.map((p) => p.title));
   return [...fresh, ...kept.filter((p) => !seen.has(p.title))].slice(
     0,
@@ -244,7 +311,7 @@ function pinnedBlock(now = [], earlier = []) {
         now
           .map(
             (p, i) =>
-              `(지정 ${i + 1}) ${p.title}\n${String(p.text || "").slice(0, PINNED_NOW_CHARS)}`
+              `[${p.id || `P${i + 1}`}] ${p.title}\n${String(p.text || "").slice(0, PINNED_NOW_CHARS)}`
           )
           .join("\n\n")
     );
@@ -252,7 +319,7 @@ function pinnedBlock(now = [], earlier = []) {
   if (older.length)
     parts.push(
       `[앞서 지정했던 내부 자료 — 필요하면 계속 근거로 사용]\n` +
-        older.map((p) => `(${p.title})\n${p.text}`).join("\n\n")
+        older.map((p) => `[${p.id || "P"}] ${p.title}\n${p.text}`).join("\n\n")
     );
   return parts.join("\n\n");
 }
@@ -277,7 +344,7 @@ function outlineText(sections) {
     .join("\n");
 }
 
-const PLAN_SYSTEM = [
+const PLAN_BASE = [
   "당신은 사내 의사결정 보고서를 대화로 함께 만들어 가는 분석가입니다.",
   "사용자의 새 요청과 지금까지의 대화·현재 보고서 목차를 보고 이번 턴에 할 일을 JSON 하나로만 답하세요(설명 문장 금지).",
   "",
@@ -287,6 +354,8 @@ const PLAN_SYSTEM = [
   '  "research": {',
   '    "news": ["새로 찾을 뉴스 검색어"],',
   '    "official": [{ "agency": "통계청 | 공정위 | 개인정보위 | 법원 | 법제처 | 한국은행 | 정부", "query": "그 기관의 공식 자료(통계·보도자료·의결·판결·법령)를 찾을 검색어" }],',
+  '    "web": ["제도·개념·타사·업계 동향을 찾을 한국어 검색어 (구글 뉴스·위키백과)"],',
+  '    "global": ["해외 사례·학술 연구를 찾을 영어 검색어 (영문 위키·논문)"],',
   '    "internal": ["새로 찾을 사내 검색어"]',
   "  },",
   '  "stats": { "needed": false, "task": "무엇을 계산할지 한 문장", "suggestedMethod": "' +
@@ -304,11 +373,32 @@ const PLAN_SYSTEM = [
   "- 처음 요청이면 요청이 다루는 범위의 절만 만드세요. 예: 상황을 묻는 질문이면 '이슈 배경'부터. 의사결정 보고서의 전체 틀(배경·법령·사내 연계·리스크·선택지·검토 체크)은 사용자가 요구하는 만큼 점차 채웁니다.",
   "- '1안/2안' 처럼 대안을 요청하면 해당 절의 instruction 에 안별로 나누어(소제목 '1안', '2안') 같은 기준(비용·리스크·난이도)으로 비교해 쓰라고 지정하세요.",
   "- 새 사실이 필요하면 research 에 검색어를 넣으세요. 이미 모은 근거로 충분하면 research 는 비웁니다.",
+  "- 사내 자료는 대부분 자사가 쓴 글(지속가능경영보고서·보도자료·수상 소개 등)이라 자사에 유리하게 쓰여 있습니다. 이 보고서는 당사의 문제와 방향을 판단하는 데 쓰이므로, research 에 당사에 불리하거나 비판적인 시각을 찾는 검색어를 반드시 하나 이상 넣으세요(예: 논란·비판·소송·제재·미이행·피해·반대·문제점·격차).",
   "- 통계 수치·처분·의결·판결·법령처럼 기관이 낸 원자료가 필요한 요청은 뉴스만으로 확정하지 말고 research.official 에 기관과 검색어를 넣으세요. 검색어는 그 기관 자료 제목에 나올 짧은 단어(2~4개)로 쓰세요. 기관: 통계청(통계·조사), 공정위(공정거래 처분·의결), 개인정보위(개인정보 처분·과징금), 법원(판결), 법제처(법령), 한국은행(금리·물가·경제 지표), 정부(그 밖의 부처·정책).",
   "- stats.needed 는 추세·예측, 집단 간 차이 검정, 상관·회귀, 시뮬레이션처럼 계산이 실제로 있어야 답할 수 있는 요청일 때만 true 입니다. 수치를 인용하거나 표로 정리하는 정도는 false 입니다. 필요 없으면 stats 는 생략하세요.",
   "- 수치가 바뀌는 수정이면 '검토 체크'가 있을 때 그 절도 rewrite 에 포함하세요.",
   "- 사용자가 범위를 정하면(예: '대응 방안은 빼 줘') 그 범위를 넘지 마세요.",
 ].join("\n");
+
+const MODULE_PLAN = [
+  "",
+  "[양식: 모듈 양식] 보고서는 정해 둔 절 구조로 만듭니다. 절 제목은 아래 이름을 그대로 쓰세요:",
+  "이슈 배경, 법령·제도·판례, 사내 연계, 당사 관계성과 리스크, 선택지 비교, 검토 체크 (맨 앞 '요약' 비교표는 엔진이 만듭니다).",
+  "- 처음 요청이면 위 여섯 절을 모두 add 하세요. 근거가 없는 절도 '미확인'으로 채워 구조를 유지합니다.",
+  "- 이후 요청에서는 요청과 관련된 절만 고치고, 이 구조 밖의 절은 사용자가 요구할 때만 추가합니다.",
+].join("\n");
+
+const FREE_PLAN = [
+  "",
+  "[양식: 자유 양식] 정해진 틀이 없습니다. 요청에 맞게 절의 수(3~7개)·제목·순서를 스스로 정하세요. 모듈 양식의 절 이름을 억지로 쓰지 마세요.",
+  "- 각 절은 표나 그래프가 중심이 되게 구성합니다. 모든 절의 instruction 에 '표 또는 그래프를 반드시 넣고, 줄글은 핵심 한 줄과 해석 한 줄로 줄일 것'을 적으세요. 수치·비교·일정·사례는 표, 추이·구성비는 그래프(```chart)입니다.",
+  "- 자료는 기사에만 기대지 마세요. research 를 넓게 채웁니다: news(기사 2~3개 각도), official(통계·처분·판결·법령을 기관별로), web(제도·개념·타사·업계 한국어 검색어), global(해외 사례·학술 영어 검색어), internal(사내 자료). 서로 다른 각도(현황·원인·해외·전망·사례)로 검색어를 만드세요.",
+  "- 요청에 통계 계산(추세·예측·비교)이 있으면 stats 를 채우세요.",
+].join("\n");
+
+function planSystemFor(format = "free") {
+  return `${PLAN_BASE}\n${format === "module" ? MODULE_PLAN : FREE_PLAN}`;
+}
 
 // ------------------------------------------------------------------ 절 쓰기
 function guidanceFor(heading) {
@@ -331,6 +421,7 @@ async function writeSection({
   sections,
   history,
   evidence,
+  format = "free",
 }) {
   const guide = profile.guidanceFor(edit.heading);
   const user = [
@@ -359,7 +450,8 @@ async function writeSection({
   ]
     .filter(Boolean)
     .join("\n");
-  const text = await complete(LLMConnector, profile.system, user);
+  const system = profile.systemFor ? profile.systemFor(format) : profile.system;
+  const text = await complete(LLMConnector, system, user);
   return demoteHeadings(
     scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, ""))
   ).trim();
@@ -394,6 +486,74 @@ async function writeSummary({ LLMConnector, topic, asOf, sections }) {
 }
 
 // ------------------------------------------------------------------ 한 턴
+const FREE_WRITE = [
+  "",
+  "[자유 양식 작성 원칙]",
+  "- 이 절은 표나 그래프가 중심이다. 표 또는 그래프를 반드시 하나 이상 넣고, 줄글은 맨 위 '**핵심:**' 한 줄과 표·그래프 아래 해석 한 줄로 줄인다.",
+  "- 수치·비교·일정·사례는 표로, 추이·구성비는 그래프(```chart)로 쓴다. 표는 같은 기준의 열을 갖추고 빈칸은 '미확인'으로 쓴다.",
+].join("\n");
+
+const MODULE_WRITE = [
+  "",
+  "[모듈 양식 작성 원칙]",
+  "- 정해 둔 절 구조의 한 절이다. '이 절의 기본 작성 원칙'을 그대로 따르고, 근거가 없는 항목은 '미확인'으로 둔다.",
+].join("\n");
+
+function analysisSystemFor(format = "free") {
+  return `${SYSTEM_PROMPT}\n${format === "module" ? MODULE_WRITE : FREE_WRITE}`;
+}
+
+const BALANCE_SYSTEM = [
+  "당신은 보고서의 관점 균형을 점검하는 검토자입니다. 이 보고서는 당사의 문제와 방향을 판단하는 데 쓰이므로, 당사에 유리하게 쓰였는지가 가장 중요한 점검 대상입니다.",
+  "아래 보고서 본문과 근거 요약을 보고, 마크다운으로 다음만 출력하세요(제목 줄 없이):",
+  "**핵심:** 이 보고서의 근거가 어느 쪽으로 쏠렸는지 한 줄 (자사 자료·자사 발표에 기댄 정도, 외부·비판 근거의 유무).",
+  "| 쟁점 | 자사 자료·발표의 서술 | 외부·비판 시각 | 근거 | 보강할 것 |",
+  "- 쟁점은 3~6개. 자사 서술이 성과·평가·원인을 단정한 부분을 우선 고릅니다.",
+  "- '외부·비판 시각'은 본문 근거에 있는 제3자(공식·기사·논문) 내용만 씁니다. 없으면 '외부 근거 없음'이라고 쓰고, '보강할 것'에 찾아야 할 자료와 검색어를 적습니다.",
+  "- 당사에 불리한 사실(소송·제재·논란·비판·격차·미이행)이 본문에 빠졌거나 약하게 쓰였으면 그 쟁점을 표에 넣고 '보강할 것'에 적습니다.",
+  "- 근거 열에는 본문에서 쓴 번호 태그([N3] 등)를 그대로 붙입니다. 새 사실·수치를 만들지 않습니다.",
+  "- 표 아래에 한 줄: 이 보고서로 결정을 내리기 전에 반드시 확인해야 할 외부 근거.",
+].join("\n");
+
+async function writeBalanceCheck({
+  LLMConnector,
+  topic,
+  asOf,
+  sections,
+  evidence,
+}) {
+  const counts = {
+    자사자료: (evidence.internal || []).length + (evidence.pinned || []).length,
+    언론: (evidence.news || []).length,
+    공식: (evidence.official || []).length,
+    웹: (evidence.web || []).length,
+  };
+  const body = sections
+    .filter(
+      (s) =>
+        !sameHeading(s.heading, "요약") &&
+        !sameHeading(s.heading, BALANCE_HEADING)
+    )
+    .map((s) => `## ${s.heading}\n${s.body.slice(0, 1800)}`)
+    .join("\n\n")
+    .slice(0, 12000);
+  const user = [
+    `[이슈] ${topic}`,
+    `[기준 날짜] ${asOf}`,
+    `[모은 근거 수] 자사 자료 ${counts.자사자료}건 · 언론 ${counts.언론}건 · 공식 자료 ${counts.공식}건 · 웹·논문 ${counts.웹}건`,
+    "",
+    `[보고서 본문]\n${body}`,
+  ].join("\n");
+  const text = await complete(
+    LLMConnector,
+    `${BALANCE_SYSTEM}\n\n${writingStyleBlockSafe()}`,
+    user
+  );
+  return demoteHeadings(
+    scrubInternalIds(text.replace(/^(#{1,2}\s.*\n+)+/, ""))
+  ).trim();
+}
+
 // ------------------------------------------------------------------ 프로필
 // 같은 대화 엔진을 문서 종류마다 다른 규칙으로 쓴다. 프로필이 정하는 것:
 //   system/planSystem  모델에게 주는 역할·규칙
@@ -406,12 +566,18 @@ async function writeSummary({ LLMConnector, topic, asOf, sections }) {
 //   defaultInsertBefore 새 절을 따로 지정하지 않을 때 이 제목 앞에 넣는다
 const analysisProfile = {
   system: SYSTEM_PROMPT,
-  planSystem: PLAN_SYSTEM,
+  planSystem: planSystemFor,
+  systemFor: analysisSystemFor,
+  balanceCheck: { heading: BALANCE_HEADING, write: writeBalanceCheck },
   parse: parseReport,
   compose: composeReport,
   guidanceFor,
   evidenceText: evidenceFor,
-  summary: { heading: SUMMARY_HEADING, minSections: MIN_SECTIONS_FOR_SUMMARY },
+  summary: {
+    heading: SUMMARY_HEADING,
+    minSections: MIN_SECTIONS_FOR_SUMMARY,
+    moduleOnly: true, // 맨 앞 "실행 시/미실행 시" 비교표는 모듈 양식에서만
+  },
   renumber: true,
   defaultInsertBefore: "검토 체크",
   // 통계 분석 — 질문에 계산이 필요하면 먼저 사용자에게 묻고, 동의하면 통계 모듈로 계산해 한 절로 넣는다.
@@ -526,12 +692,42 @@ const analysisProfile = {
         step: "news",
         message: `외부 뉴스 검색: ${wantsNews.join(" · ")}`,
       };
-      const news = await collectNews(wantsNews, { maxItems: 8, readCount: 5 });
+      const news = await collectNews(wantsNews, { maxItems: 10, readCount: 6 });
       next = mergeEvidence(next, news, []);
       yield {
         type: "progress",
         step: "news_done",
         message: `뉴스 ${news.length}건 찾음, 원문 ${news.filter((n) => n.body).length}건 읽음`,
+      };
+    }
+    const wantsWeb = (plan.research?.web || [])
+      .map(String)
+      .filter(Boolean)
+      .slice(0, 3);
+    const wantsGlobal = (plan.research?.global || [])
+      .map(String)
+      .filter(Boolean)
+      .slice(0, 3);
+    if (wantsWeb.length || wantsGlobal.length) {
+      yield {
+        type: "progress",
+        step: "web",
+        message: `넓은 자료 검색(구글 뉴스·위키백과·논문): ${[...wantsWeb, ...wantsGlobal].join(" · ")}`,
+      };
+      const wide = await collectWide({ web: wantsWeb, global: wantsGlobal });
+      next = mergeEvidence(next, [], [], [], wide);
+      const kinds = wide.reduce(
+        (m, w) => ((m[w.kind] = (m[w.kind] || 0) + 1), m),
+        {}
+      );
+      yield {
+        type: "progress",
+        step: "web_done",
+        message: wide.length
+          ? `웹 자료 ${wide.length}건 (${Object.entries(kinds)
+              .map(([k, v]) => `${k} ${v}`)
+              .join(", ")})`
+          : "웹 자료를 찾지 못했습니다",
       };
     }
     if (wantsInternal.length) {
@@ -572,16 +768,28 @@ async function* runChatTurn({
   message,
   history = [],
   markdown = "",
-  evidence = {},
+  evidence: evidenceIn = {},
   asOf,
   context = "",
   profile = analysisProfile,
-  pinned = [],
+  pinned: pinnedIn = [],
+  // 보고서 양식: "module"(정해 둔 모듈 양식) | "free"(요청에 맞춰 자유롭게, 표·그래프 중심)
+  format = "free",
   // 통계 분석을 함께 할지: null(아직 안 물음) | {mode:"auto"|"method"|"skip", method?, note?}
   statsMode = null,
 }) {
   const request = String(message || "").trim();
   if (!request) throw new Error("요청 내용을 입력해 주세요.");
+
+  // 근거마다 바뀌지 않는 번호(출처 표시용)를 붙이고, 이번에 지정·업로드한 자료도 번호를 받는다.
+  const evidence = assignIds({
+    ...evidenceIn,
+    pinned: mergePinned(evidenceIn.pinned, pinnedIn),
+  });
+  const pinned = pinnedIn.map((p) => ({
+    ...p,
+    id: evidence.pinned.find((x) => x.title === p.title)?.id,
+  }));
 
   const current = profile.parse(markdown);
   let sections = current.sections;
@@ -593,7 +801,9 @@ async function* runChatTurn({
   };
   const planText = await complete(
     LLMConnector,
-    profile.planSystem,
+    typeof profile.planSystem === "function"
+      ? profile.planSystem(format)
+      : profile.planSystem,
     [
       `[기준 날짜] ${asOf}`,
       `[현재 제목] ${current.title || "(없음)"}`,
@@ -697,10 +907,10 @@ async function* runChatTurn({
     request,
   });
   // 지정한 자료는 다음 턴에서도 이어 쓸 수 있게 근거 꾸러미에 함께 담아 돌려보낸다.
-  const nextEvidence = {
+  let nextEvidence = assignIds({
     ...researched,
     pinned: mergePinned(evidence.pinned, pinned),
-  };
+  });
 
   let statsOutcome = null;
   if (runStats)
@@ -713,16 +923,26 @@ async function* runChatTurn({
       pinned,
       sections,
     });
-  // 계산이 끝난 통계 결과는 다른 절을 쓸 때도 숫자 근거로 읽을 수 있게 지정 자료처럼 함께 준다.
-  const pinnedForWrite = statsOutcome?.ok
-    ? [
-        ...pinned,
-        {
-          title: "통계 분석 결과(계산 완료)",
-          text: profile.stats.sectionBody(statsOutcome),
-        },
-      ]
-    : pinned;
+  // 계산이 끝난 통계 결과는 다른 절을 쓸 때도 숫자 근거로 읽을 수 있게 지정 자료처럼 함께 준다
+  // (출처 번호를 받아 본문에서 [P7] 로 가리킬 수 있다).
+  let statsRef = null;
+  let pinnedForWrite = pinned;
+  if (statsOutcome?.ok) {
+    const calcTitle = `통계 분석 결과(${statsOutcome.methodLabel}, 파이썬 계산)`;
+    const calcText = profile.stats.sectionBody(statsOutcome);
+    const withCalc = assignIds({
+      ...nextEvidence,
+      pinned: mergePinned(nextEvidence.pinned, [
+        { title: calcTitle, text: calcText, kind: "calc" },
+      ]),
+    });
+    nextEvidence = withCalc;
+    statsRef = withCalc.pinned.find((x) => x.title === calcTitle)?.id || null;
+    pinnedForWrite = [
+      ...pinned,
+      { id: statsRef, title: calcTitle, text: calcText, kind: "calc" },
+    ];
+  }
 
   const changed = [];
   for (const edit of edits) {
@@ -752,6 +972,7 @@ async function* runChatTurn({
       evidence: nextEvidence,
       pinnedNow: pinnedForWrite,
       pinnedEarlier: evidence.pinned || [],
+      format,
     });
     if (idx >= 0) {
       sections = sections.map((s, i) => (i === idx ? { ...s, body } : s));
@@ -779,7 +1000,10 @@ async function* runChatTurn({
 
   if (statsOutcome?.ok) {
     const heading = profile.stats.heading;
-    const entry = { heading, body: profile.stats.sectionBody(statsOutcome) };
+    const entry = {
+      heading,
+      body: profile.stats.sectionBody(statsOutcome, statsRef),
+    };
     const at = sections.findIndex((x) => sameHeading(x.heading, heading));
     if (at >= 0) sections = sections.map((x, i) => (i === at ? entry : x));
     else {
@@ -794,7 +1018,7 @@ async function* runChatTurn({
     changed.push(heading);
   }
 
-  if (profile.summary) {
+  if (profile.summary && !(profile.summary.moduleOnly && format !== "module")) {
     const summaryHeading = profile.summary.heading;
     const body = sections.filter(
       (s) => !sameHeading(s.heading, summaryHeading)
@@ -816,6 +1040,57 @@ async function* runChatTurn({
         sections,
       });
       sections = [{ heading: summaryHeading, body: summary }, ...body];
+    }
+  }
+
+  if (profile.balanceCheck) {
+    const { heading: bHeading, write } = profile.balanceCheck;
+    const body = sections.filter(
+      (s) =>
+        !sameHeading(s.heading, bHeading) &&
+        !(profile.summary && sameHeading(s.heading, profile.summary.heading))
+    );
+    const changedBody = changed.filter((h) => !sameHeading(h, bHeading));
+    if (changedBody.length && body.length >= 2) {
+      yield {
+        type: "progress",
+        step: "balance",
+        message: "관점 점검: 자사 자료에 쏠린 부분을 확인하는 중…",
+      };
+      try {
+        const text = await write({
+          LLMConnector,
+          topic,
+          asOf,
+          sections,
+          evidence: nextEvidence,
+        });
+        if (text) {
+          const entry = { heading: bHeading, body: text };
+          const at = sections.findIndex((x) =>
+            sameHeading(x.heading, bHeading)
+          );
+          if (at >= 0)
+            sections = sections.map((x, i) => (i === at ? entry : x));
+          else {
+            const before = profile.defaultInsertBefore
+              ? sections.findIndex((x) =>
+                  sameHeading(x.heading, profile.defaultInsertBefore)
+                )
+              : -1;
+            const pos = before >= 0 ? before : sections.length;
+            sections = [
+              ...sections.slice(0, pos),
+              entry,
+              ...sections.slice(pos),
+            ];
+          }
+          if (!changed.some((h) => sameHeading(h, bHeading)))
+            changed.push(bHeading);
+        }
+      } catch (e) {
+        console.error(`[analysisReport] 관점 점검 실패: ${e.message}`);
+      }
     }
   }
 

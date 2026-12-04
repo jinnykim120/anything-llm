@@ -97,7 +97,9 @@ export async function prepareHtmlForWord(doc) {
     target.replaceWith(img);
   });
   root
-    .querySelectorAll("script, style, link, .toolbar, .editing-hint, .toc")
+    .querySelectorAll(
+      "script, style, link, .toolbar, .editing-hint, .toc, sup.src"
+    )
     .forEach((n) => n.remove());
   root
     .querySelectorAll("[contenteditable]")
@@ -119,7 +121,9 @@ function inlineMd(node) {
     }
     if (c.nodeType !== 1) continue;
     const tag = c.tagName.toLowerCase();
-    if (c.hasAttribute?.("data-math")) {
+    if (c.hasAttribute?.("data-ref")) {
+      out += `[${c.getAttribute("data-ref")}]`; // 출처 태그는 원문 그대로 되돌린다
+    } else if (c.hasAttribute?.("data-math")) {
       const tex = c.getAttribute("data-math");
       out += c.classList.contains("display") ? `\n$$${tex}$$\n` : `$${tex}$`;
     } else if (tag === "br") out += " ";
@@ -198,9 +202,17 @@ export function documentToMarkdown(doc) {
     .trim();
 }
 
+/** 출처 태그([N3] 등)를 지운 markdown — PPT 처럼 출처를 보이지 않을 산출물에 쓴다. */
+export const stripRefTags = (markdown = "") =>
+  String(markdown)
+    .replace(/\s?\[[NOIWP]\d{1,4}\]/g, "")
+    .replace(/[ \t]+\n/g, "\n");
+
 /** 편집 상태를 지운, 저장용 HTML 전체 문자열. */
 export function documentToHtml(doc) {
   const root = doc.documentElement.cloneNode(true);
+  // 내려받는 파일에는 출처 표시를 넣지 않는다.
+  root.querySelectorAll("sup.src, #btn-src").forEach((n) => n.remove());
   root
     .querySelectorAll("[contenteditable]")
     .forEach((n) => n.removeAttribute("contenteditable"));

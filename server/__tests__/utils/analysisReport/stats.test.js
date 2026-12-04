@@ -113,7 +113,7 @@ describe("공식 자료 + 통계 분석 선택", () => {
     expect(mockOfficial).toHaveBeenCalled();
     expect(done.evidence.official).toHaveLength(1);
     expect(done.evidence.official[0].attachments[0].name).toBe("표.xlsx");
-    expect(llm.calls[1]).toContain("[공식 1] 통계청(국가데이터처)");
+    expect(llm.calls[1]).toContain("[O1] (제3자·공식) 통계청(국가데이터처)");
     expect(llm.calls[1]).toContain("2023 2800");
     const sections = parseReport(done.markdown).sections.map((s) => s.heading);
     expect(sections).not.toContain("통계 분석");

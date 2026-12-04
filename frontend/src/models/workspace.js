@@ -877,6 +877,7 @@ const Workspace = {
       pinnedDocIds,
       uploadedDocs,
       statsMode,
+      format,
     },
     onEvent
   ) {
@@ -894,6 +895,7 @@ const Workspace = {
           pinnedDocIds,
           uploadedDocs,
           statsMode,
+          format,
         }),
         headers: baseHeaders(),
         signal: ctrl.signal,

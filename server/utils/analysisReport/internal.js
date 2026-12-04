@@ -50,11 +50,17 @@ async function collectInternal({
       return { contextTexts: [] };
     });
     // 검색은 절 확장으로 수십 개를 돌려주므로 관련도 순 앞쪽만 쓴다.
-    (search.contextTexts || []).slice(0, 6).forEach((text) => {
+    (search.contextTexts || []).slice(0, 6).forEach((text, i) => {
       const key = String(text).slice(0, 120);
       if (!text || seen.has(key)) return;
       seen.add(key);
-      passages.push({ query, text: String(text).slice(0, 1800), docTitle: "" });
+      // 출처 표시에 쓸 문서 제목(파일 경로·내부 ID 는 쓰지 않는다).
+      const src = (search.sources || [])[i] || {};
+      const docTitle = String(src.title || src.metadata?.title || "").slice(
+        0,
+        120
+      );
+      passages.push({ query, text: String(text).slice(0, 1800), docTitle });
     });
   }
   return { passages: passages.slice(0, 24), docCount: docIds.length };

@@ -79,6 +79,36 @@ function restoreMath(html, store) {
   });
 }
 
+// [N3] 같은 출처 태그를 작은 위첨자로 바꾼다. 마우스를 올리면(또는 눌러 보면) 출처가 뜬다.
+// 태그 바깥(속성 안)은 건드리지 않도록 HTML 태그 사이의 글에서만 바꾼다.
+const REF_TAG = /\[([NOIWP]\d{1,4})\]/g;
+function refTip(id, ref) {
+  if (!ref)
+    return `<span class="tip"><span class="tipbox"><b>${id}</b> 출처 정보를 찾을 수 없습니다</span></span>`;
+  const head = [ref.side, ref.t, ref.org, ref.date]
+    .filter(Boolean)
+    .map(esc)
+    .join(" · ");
+  const link = ref.link
+    ? `<a href="${esc(ref.link)}" target="_blank" rel="noopener noreferrer">${esc(ref.link.length > 70 ? ref.link.slice(0, 70) + "…" : ref.link)}</a>`
+    : "";
+  return `<span class="tip"><span class="tipbox"><span class="tip-head">${head}</span><span class="tip-title">${esc(ref.title || "")}</span>${link}</span></span>`;
+}
+function withSources(html, refs = {}) {
+  return html
+    .split(/(<[^>]*>)/)
+    .map((part) =>
+      part.startsWith("<")
+        ? part
+        : part.replace(
+            REF_TAG,
+            (_, id) =>
+              `<sup class="src${refs[id]?.side === "자사" ? " own" : ""}" data-ref="${id}" contenteditable="false" tabindex="0">${id.slice(1)}${refTip(id, refs[id])}</sup>`
+          )
+    )
+    .join("");
+}
+
 function decorate(html) {
   return html
     .replace(/<table>/g, '<div class="tbl"><table>')
@@ -138,6 +168,16 @@ const CSS = `
   figure.chart { margin:0 0 16px; border:1px solid var(--line); border-radius:10px; padding:14px 16px 10px; background:var(--surface); overflow-x:auto; }
   figure.chart svg { display:block; width:100%; min-width:420px; height:auto; color:var(--ink); }
   figure.chart figcaption { margin-top:6px; font-size:13px; font-weight:700; color:var(--ink-2); }
+  sup.src { position:relative; display:inline-block; margin:0 1px; padding:0 4px; font-size:10.5px; line-height:1.5; font-weight:700;
+    color:var(--accent); background:var(--soft); border-radius:4px; cursor:help; vertical-align:super; user-select:none; }
+  sup.src.own { color:#9a5b00; background:#fbf0dc; }
+  sup.src .tip { display:none; position:fixed; z-index:60; padding-top:6px; width:min(320px,86vw); font-weight:400; font-size:12.5px; line-height:1.5; color:var(--ink); text-align:left; cursor:auto; user-select:text; }
+  sup.src:hover .tip, sup.src:focus .tip, sup.src:focus-within .tip { display:block; }
+  sup.src .tipbox { display:block; background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:9px 11px; box-shadow:0 10px 28px -10px rgba(8,24,40,.5); }
+  sup.src .tip-head { display:block; font-size:11.5px; font-weight:700; color:var(--ink-3); }
+  sup.src .tip-title { display:block; margin-top:2px; word-break:keep-all; }
+  sup.src .tip a { display:block; margin-top:4px; font-size:11.5px; color:var(--accent); word-break:break-all; }
+  body.nosrc sup.src { display:none; }
   pre { overflow-x:auto; background:var(--soft); padding:10px 12px; border-radius:8px; font-size:13px; }
   .math.display { display:block; text-align:center; margin:10px 0; overflow-x:auto; }
   img, svg { max-width:100%; height:auto; }
@@ -153,7 +193,7 @@ const CSS = `
   @media print {
     body { background:#fff; }
     .banner { position:static; }
-    .toolbar, .editing-hint { display:none !important; }
+    .toolbar, .editing-hint, sup.src { display:none !important; }
     .layout { grid-template-columns:1fr; padding:0 12px; }
     .toc { display:none; }
     section { break-inside:avoid-page; border-radius:0; }
@@ -177,10 +217,33 @@ const SCRIPT = `
   var rep = document.getElementById('report');
   if (rep) rep.addEventListener('input', function(){ body.setAttribute('data-dirty','1'); });
   document.getElementById('btn-pdf').addEventListener('click', function(){ window.print(); });
+  var srcBtn = document.getElementById('btn-src');
+  if (srcBtn) srcBtn.addEventListener('click', function(){
+    var off = body.classList.toggle('nosrc');
+    srcBtn.classList.toggle('on', !off);
+    srcBtn.textContent = off ? '출처 보기' : '출처 숨기기';
+  });
+  // 표 안에서도 잘리지 않도록 마우스를 올린 출처 말풍선은 화면 기준으로 놓는다.
+  function placeTip(e){
+    var sup = e.target && e.target.closest ? e.target.closest('sup.src') : null;
+    if (!sup) return;
+    var tip = sup.querySelector('.tip'); if (!tip) return;
+    var r = sup.getBoundingClientRect();
+    var w = Math.min(320, window.innerWidth * 0.86);
+    tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+    var below = r.bottom + 6 + 120 < window.innerHeight;
+    tip.style.top = below ? (r.bottom - 6) + 'px' : 'auto';
+    tip.style.bottom = below ? 'auto' : (window.innerHeight - r.top - 6) + 'px';
+    tip.style.paddingTop = below ? '6px' : '0'; tip.style.paddingBottom = below ? '0' : '6px';
+  }
+  document.addEventListener('mouseover', placeTip);
+  document.addEventListener('focusin', placeTip);
   document.getElementById('btn-html').addEventListener('click', function(){
     var wasEditing = body.classList.contains('editing');
     setEditing(false);
-    var html = '<!doctype html>\\n' + document.documentElement.outerHTML;
+    var copy = document.documentElement.cloneNode(true);
+    copy.querySelectorAll('sup.src, #btn-src').forEach(function(n){ n.remove(); });
+    var html = '<!doctype html>\\n' + copy.outerHTML;
     if (wasEditing) setEditing(true);
     var title = (document.getElementById('report-title') || {}).textContent || '분석보고서';
     var a = document.createElement('a');
@@ -196,9 +259,17 @@ const SCRIPT = `
  * @param {{markdown:string, title?:string, asOf?:string}} params
  * @returns {string} 완결된 HTML 문서
  */
-export function buildReportHtml({ markdown = "", title = "", asOf = "" }) {
+export function buildReportHtml({
+  markdown = "",
+  title = "",
+  asOf = "",
+  refs = {},
+}) {
   const { text, store } = extractMath(markdown);
-  let html = restoreMath(decorate(md.render(text)), store);
+  let html = withSources(
+    restoreMath(decorate(md.render(text)), store),
+    refs || {}
+  );
 
   // 맨 앞 제목(h1)과 배너용 인용문은 본문에서 떼어 낸다.
   const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/);
@@ -245,6 +316,7 @@ ${sectionHtml}
   </main>
 </div>
 <div class="toolbar">
+  <button type="button" id="btn-src" class="on" title="화면에서만 보입니다. 내려받는 파일에는 들어가지 않습니다.">출처 숨기기</button>
   <button type="button" id="btn-edit">편집하기</button>
   <button type="button" id="btn-pdf">PDF 저장</button>
   <button type="button" id="btn-html">HTML 저장</button>
