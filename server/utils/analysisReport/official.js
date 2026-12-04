@@ -14,6 +14,7 @@ const { fetchBuffer } = require("./http");
 const { searchBoards } = require("./agencyBoards");
 const { hasKosisKey, collectKosis } = require("./kosis");
 const { hasLawKey, collectLaw } = require("./law");
+const { hasEcosKey, collectEcos } = require("./ecos");
 
 const AGENCIES = {
   통계청: {
@@ -293,6 +294,17 @@ async function collectOfficial(
       String(x.query || "").trim()
   );
   const lawItems = hasLawKey() ? await collectLaw(lawReqs) : [];
+  // 한국은행 요청은 ECOS 통계표(키가 있을 때)의 최근 값을 먼저 읽는다.
+  const ecosItems = [];
+  if (hasEcosKey())
+    for (const r of requests
+      .filter(
+        (x) => x && x.agency === "한국은행" && String(x.query || "").trim()
+      )
+      .slice(0, 2))
+      ecosItems.push(
+        ...(await collectEcos(String(r.query).trim(), { tables: 2 }))
+      );
   const batches = await Promise.all(
     requests
       .filter((r) => r && String(r.query || "").trim())
@@ -318,7 +330,7 @@ async function collectOfficial(
         ? await readResult(results[i], { attachBudget })
         : { ...results[i], date: "", body: null, attachments: [] }
     );
-  return [...kosisItems, ...lawItems, ...out];
+  return [...kosisItems, ...ecosItems, ...lawItems, ...out];
 }
 
 module.exports = {
