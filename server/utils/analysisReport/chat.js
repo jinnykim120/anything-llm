@@ -802,7 +802,7 @@ async function* runChatTurn({
   yield {
     type: "progress",
     step: "plan",
-    message: "요청을 분석하고 고칠 부분을 정하는 중…",
+    message: "요청을 분석하는 중…",
   };
   const planSystemText =
     typeof profile.planSystem === "function"
