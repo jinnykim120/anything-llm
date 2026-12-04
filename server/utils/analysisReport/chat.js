@@ -12,7 +12,7 @@ const { collectNews } = require("./research");
 const { collectOfficial } = require("./official");
 const { collectWide } = require("./wide");
 const { assignIds } = require("./refs");
-const { writingStyleBlock } = require("../prompts/writingStyle");
+const { writingStyleBlock, CHART_RULES } = require("../prompts/writingStyle");
 const writingStyleBlockSafe = () => writingStyleBlock({ charts: false });
 const { METHOD_SCHEMAS } = require("../stats/methodSchemas");
 const {
@@ -307,7 +307,7 @@ function mergePinned(prev = [], now = []) {
   );
 }
 
-function pinnedBlock(now = [], earlier = []) {
+function pinnedBlock(now = [], earlier = [], nowChars = PINNED_NOW_CHARS) {
   const nowTitles = new Set(now.map((p) => p.title));
   const parts = [];
   if (now.length)
@@ -316,7 +316,7 @@ function pinnedBlock(now = [], earlier = []) {
         now
           .map(
             (p, i) =>
-              `[${p.id || `P${i + 1}`}] ${p.title}\n${String(p.text || "").slice(0, PINNED_NOW_CHARS)}`
+              `[${p.id || `P${i + 1}`}] ${p.title}\n${String(p.text || "").slice(0, nowChars)}`
           )
           .join("\n\n")
     );
@@ -449,7 +449,7 @@ async function writeSection({
           .map((s) => `## ${s.heading}\n${s.body.slice(0, 900)}`)
           .join("\n\n")}`
       : "",
-    pinnedBlock(pinnedNow, pinnedEarlier),
+    pinnedBlock(pinnedNow, pinnedEarlier, profile.pinnedChars),
     profile.evidenceText(edit.evidence || "both", evidence)
       ? `[근거 자료]\n${profile.evidenceText(edit.evidence || "both", evidence)}`
       : "",
@@ -799,6 +799,82 @@ const analysisProfile = {
     return next;
   },
 };
+
+// ------------------------------------------------------------------ 자료 정리하기
+// 사용자가 올리거나 지정한 자료를 목차에 맞게 정리한다. 근거는 그 자료뿐이고(외부 보강을 켠 경우에만 API·기사로 보강),
+// 방식은 두 가지다: summary(요약해서 새로 쓰기) · keep(자료 문장을 최대한 살려 배치하기).
+const ORG_SYSTEM_BASE = [
+  "당신은 사용자가 준 자료를 목차에 맞게 정리해 문서로 만드는 정리 담당자입니다.",
+  "- 사실·수치·날짜는 [지정 자료]에 있는 것만 씁니다. 자료에 없는 항목은 지어내지 말고 '자료에 없음'이라고 씁니다.",
+  "- [근거 자료]에 외부 자료(기사·공식 통계·법령)가 함께 주어졌을 때만 그 번호([N3] 기사, [O1] 공식, [W4] 웹)로 보강하고, 자료의 내용과 외부 보강을 문장 단위로 구분해 둡니다.",
+  "- 출처는 문장 끝, 표의 행 끝, 그래프 해석 끝에 자료 번호([P1], 자료가 둘이면 [P1][P2])를 그대로 붙입니다. 번호 없는 사실은 쓰지 않습니다. 파일 경로·문서 ID는 쓰지 않습니다.",
+  "- 자료끼리 내용이 다르면 한쪽을 고르지 말고 표로 나란히 놓고 차이를 한 줄로 밝힙니다.",
+  "- 수치·비교·일정·항목 나열은 표로, 추이·구성비는 그래프(```chart)로 씁니다. 표 또는 그래프가 없는 절은 목록 한두 개로 정리합니다.",
+  "- 추천은 하지 않고, 제목(#)과 머리말 없이 요청된 절의 본문 마크다운만 출력합니다.",
+].join("\n");
+const ORG_STYLE = {
+  summary: [
+    "",
+    "[정리 방식: 요약해서 새로 쓰기]",
+    "- 자료를 읽고 목차 항목에 맞는 핵심만 새로 구성해 씁니다. 줄글은 맨 위 '**핵심:**' 한 줄과 표·그래프 아래 해석 한 줄로 줄입니다.",
+    "",
+    writingStyleBlock({ charts: true }),
+  ].join("\n"),
+  keep: [
+    "",
+    "[정리 방식: 자료 문장을 최대한 살려 배치하기]",
+    "- 자료의 문장·표현·수치를 바꾸지 말고 목차 항목에 맞는 대목을 옮겨 배치합니다. 요약·의역은 하지 않고, 이어 붙일 때 필요한 짧은 연결 문장만 씁니다.",
+    "- 자료의 표는 열·행 이름과 값을 그대로 옮깁니다. 원문을 옮길 때는 큰따옴표 없이 그대로 쓰고 문장 끝에 번호를 붙입니다.",
+    "- 수치가 시점·항목별로 이어지면 그래프를 보조로 넣되, 값은 자료의 수치 그대로 씁니다. 그래프 형식은 다음과 같습니다(이 형식만 사용).",
+    CHART_RULES,
+  ].join("\n"),
+};
+
+function organizePlanSystem(format, external) {
+  return [
+    PLAN_BASE,
+    "",
+    "[양식: 자료 정리] 위 규칙 중 사내 자료 비판 검색, 통계(stats), 공식 기관 조사 규칙은 이 양식에서 적용하지 않습니다. 이 양식은 사용자가 올리거나 지정한 자료([사용자가 이번에 직접 지정한 내부 자료])를 정리하는 일입니다.",
+    "- 요청에 [목차]가 있으면 그 번호·제목·순서를 그대로 절로 만드세요(처음 요청이면 모두 add, 제목의 번호는 생략). [목차]가 없으면 자료의 흐름에 맞게 3~7개 절을 정하세요.",
+    "- 각 절 instruction 에는 '어느 자료의 어느 대목에서 무엇을 가져와 어떤 표·그래프로 정리할지'를 적으세요. 자료에 해당 내용이 없으면 '자료에 없음'으로 표시하라고 적으세요.",
+    format === "keep"
+      ? "- [정리 방식]은 '자료 문장을 최대한 살려 배치'입니다. instruction 에 원문을 그대로 옮기라고 적으세요."
+      : "- [정리 방식]은 '요약해서 새로 쓰기'입니다. instruction 에 표 또는 그래프를 반드시 넣고 줄글은 핵심 한 줄과 해석 한 줄로 줄이라고 적으세요.",
+    "- stats 는 생략하고 updateSummary 는 false 로 하세요.",
+    external
+      ? "- 외부 보강이 켜져 있습니다: 자료에 없거나 부족한 목차 항목에 한해 research(official·news·web)를 채우고, 그 절만 evidence 를 'both' 로 하세요. 자료로 충분한 절은 research 를 비우고 evidence 를 'none' 으로 하세요."
+      : "- 외부 보강이 꺼져 있습니다: research 는 모두 비우고 모든 절의 evidence 를 'none' 으로 하세요.",
+  ].join("\n");
+}
+
+function createOrganizeProfile({ external = false } = {}) {
+  return {
+    ...analysisProfile,
+    planSystem: (format) => organizePlanSystem(format, external),
+    systemFor: (format) =>
+      `${ORG_SYSTEM_BASE}\n${ORG_STYLE[format === "keep" ? "keep" : "summary"]}`,
+    guidanceFor: () => "",
+    balanceCheck: null,
+    summary: null,
+    stats: null,
+    defaultInsertBefore: "",
+    pinnedChars: 60000, // 정리할 자료는 올린 만큼(자료 하나 6만 자) 모두 읽는다
+    research: external
+      ? analysisProfile.research
+      : async function* skipResearch({ evidence }) {
+          return evidence;
+        },
+    deriveTitle: ({ current, rawTitle, request }) => {
+      const topic = (current.title || rawTitle || "자료 정리")
+        .replace(/\s*(정리|분석)?\s*(보고서)?\s*$/, "")
+        .trim();
+      return {
+        topic,
+        title: current.title || `${topic || "자료"} 정리`,
+      };
+    },
+  };
+}
 
 /**
  * @param {object} p
@@ -1249,6 +1325,7 @@ module.exports = {
   mergePinned,
   pinnedBlock,
   analysisProfile,
+  createOrganizeProfile,
   complete,
   historyText,
   outlineText,

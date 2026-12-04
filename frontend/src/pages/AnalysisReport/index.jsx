@@ -21,6 +21,7 @@ import {
   FileDoc,
   FileHtml,
   FilePpt,
+  ListChecks,
   Stack,
   WarningCircle,
 } from "@phosphor-icons/react";
@@ -47,7 +48,10 @@ const newId = () => {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 };
-const LAST_KEY = (slug) => `analysis-last-session:${slug}`;
+const LAST_KEY = (slug, mode = "report") =>
+  mode === "organize"
+    ? `organize-last-session:${slug}`
+    : `analysis-last-session:${slug}`;
 const when = (ms) => {
   if (!ms) return "";
   const d = new Date(ms);
@@ -63,6 +67,12 @@ const FIRST_HINTS = [
   "개인정보 보호 관련 법·판례 흐름을 정리해줘",
   "소비·물가 지표로 본 유통업 환경을 분석해줘",
 ];
+const ORGANIZE_HINTS = [
+  "자료에 없는 부분은 외부 자료로 보강해 줘",
+  "두 자료의 차이를 표로 비교해 줘",
+  "목차를 바꿔서 다시 정리해 줘",
+  "수치를 그래프로 보여 줘",
+];
 const FOLLOW_UP_HINTS = [
   "관련 법령과 판례를 더 찾아서 보강해 줘",
   "선택지를 1안/2안으로 나눠서 비교해 줘",
@@ -70,8 +80,9 @@ const FOLLOW_UP_HINTS = [
   "사내 자료에서 점포 현황을 찾아 연결해 줘",
 ];
 
-export default function AnalysisReport() {
+export default function AnalysisReport({ mode = "report" }) {
   const { slug } = useParams();
+  const organize = mode === "organize";
   const [asOf, setAsOf] = useState(today());
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState([]); // {role, text, steps?, changed?, error?}
@@ -79,7 +90,11 @@ export default function AnalysisReport() {
   const [report, setReport] = useState(null); // {markdown, title, draftId}
   const [evidence, setEvidence] = useState({ news: [], internal: [] });
   // 보고서 양식: null(아직 안 고름) | "module"(정해 둔 절 구조) | "free"(요청에 맞춘 표·그래프 중심)
-  const [format, setFormat] = useState(null);
+  // 자료 정리하기에서는 정리 방식: "summary"(요약해서 새로 쓰기) | "keep"(자료 문장을 살려 배치하기)
+  const [format, setFormat] = useState(organize ? "summary" : null);
+  // 자료 정리하기: 목차 입력값, 외부 자료 보강 여부
+  const [outline, setOutline] = useState("");
+  const [external, setExternal] = useState(false);
   const [versions, setVersions] = useState([]); // {label, markdown, title, note}
   const [busy, setBusy] = useState(null); // "docx" | "pptx"
   const iframeRef = useRef(null);
@@ -150,6 +165,7 @@ export default function AnalysisReport() {
             title: report.title,
             asOf,
             refs: evidence?.refs,
+            label: organize ? "자료 정리" : "분석보고서",
           })
         : "",
     [report?.markdown, report?.title, evidence?.refs]
@@ -226,7 +242,9 @@ export default function AnalysisReport() {
         pinnedDocIds: payload.pinnedDocIds,
         uploadedDocs: payload.uploadedDocs,
         statsMode,
-        format: fmt || "free",
+        format: fmt || (organize ? "summary" : "free"),
+        mode,
+        external,
       },
       (event) => {
         if (event.type === "progress")
@@ -362,7 +380,11 @@ export default function AnalysisReport() {
   // ------------------------------------------------------------ 작성 이력
   const skipSaveRef = useRef(false); // 이력을 불러온 직후의 자동 저장은 건너뛴다
   const refreshSessions = async () =>
-    setSessions(await Workspace.analysisSessions.list(slug));
+    setSessions(
+      (await Workspace.analysisSessions.list(slug)).filter(
+        (x) => (x.mode || "report") === mode
+      )
+    );
 
   const snapshot = (over = {}) => ({
     title:
@@ -385,6 +407,8 @@ export default function AnalysisReport() {
     markdown: over.markdown ?? report?.markdown ?? "",
     evidence,
     format,
+    mode,
+    external,
     versions: over.versions ?? versions,
     draftId: report?.draftId,
   });
@@ -395,7 +419,10 @@ export default function AnalysisReport() {
     setMessages(data.messages || []);
     setEvidence(data.evidence || { news: [], internal: [] });
     // 양식 기록이 없는 예전 이력은 자유 양식으로 이어 쓴다.
-    setFormat(data.format || (data.markdown ? "free" : null));
+    setFormat(
+      data.format || (organize ? "summary" : data.markdown ? "free" : null)
+    );
+    setExternal(!!data.external);
     setVersions(data.versions || []);
     setAsOf(data.asOf || today());
     setReport(
@@ -407,7 +434,7 @@ export default function AnalysisReport() {
           }
         : null
     );
-    window.localStorage.setItem(LAST_KEY(slug), id);
+    window.localStorage.setItem(LAST_KEY(slug, mode), id);
   }
 
   /** 다른 보고서로 옮기기 전에, 화면에서 손으로 고친 내용이 있으면 지금 보고서 이력에 남긴다. */
@@ -447,11 +474,13 @@ export default function AnalysisReport() {
     setSessionId(id);
     setMessages([]);
     setReport(null);
-    setFormat(null);
+    setFormat(organize ? "summary" : null);
+    setOutline("");
+    setExternal(false);
     setEvidence({ news: [], internal: [] });
     setVersions([]);
     setInput("");
-    window.localStorage.setItem(LAST_KEY(slug), id);
+    window.localStorage.setItem(LAST_KEY(slug, mode), id);
     refreshSessions();
   }
 
@@ -468,10 +497,12 @@ export default function AnalysisReport() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const list = await Workspace.analysisSessions.list(slug);
+      const list = (await Workspace.analysisSessions.list(slug)).filter(
+        (x) => (x.mode || "report") === mode
+      );
       if (cancelled) return;
       setSessions(list);
-      const last = window.localStorage.getItem(LAST_KEY(slug));
+      const last = window.localStorage.getItem(LAST_KEY(slug, mode));
       if (last && list.some((x) => x.id === last)) {
         const data = await Workspace.analysisSessions.get(slug, last);
         if (!cancelled && data) applySession(last, data);
@@ -495,7 +526,7 @@ export default function AnalysisReport() {
         sessionIdRef.current,
         snapshot()
       );
-      window.localStorage.setItem(LAST_KEY(slug), sessionIdRef.current);
+      window.localStorage.setItem(LAST_KEY(slug, mode), sessionIdRef.current);
       refreshSessions();
     }, 500);
     return () => clearTimeout(timer);
@@ -578,7 +609,202 @@ export default function AnalysisReport() {
     }
   }
 
-  const hints = report ? FOLLOW_UP_HINTS : FIRST_HINTS;
+  const hints = organize
+    ? report
+      ? ORGANIZE_HINTS
+      : []
+    : report
+      ? FOLLOW_UP_HINTS
+      : FIRST_HINTS;
+
+  // ------------------------------------------------------------ 자료 정리하기: 처음 설정 화면
+  const materialCount = pinnedDocs.length + chatUploads.uploads.length;
+  function startOrganize() {
+    if (running || materialCount === 0) return;
+    const lines = [
+      "다음 자료를 정리해 줘.",
+      outline.trim()
+        ? `[목차]\n${outline
+            .split("\n")
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .map((l, i) => (/^\d+[.)]/.test(l) ? l : `${i + 1}. ${l}`))
+            .join("\n")}`
+        : "[목차] 없음 — 자료의 흐름에 맞게 구성해 줘",
+      `[정리 방식] ${format === "keep" ? "자료 문장을 최대한 살려 배치" : "요약해서 새로 쓰기"}`,
+      `[외부 자료 보강] ${external ? "함 — 자료에 없거나 부족한 항목만 통계·법령·기사로 보강" : "안 함 — 올린 자료만 사용"}`,
+      input.trim() ? `[추가 요청] ${input.trim()}` : "",
+    ].filter(Boolean);
+    send(lines.join("\n"));
+  }
+  const materialChips = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => setShowPicker(true)}
+        disabled={running}
+        className="flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 hover:border-emerald-400 hover:text-emerald-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+      >
+        <FolderOpen size={13} /> 아카이브에서 고르기
+      </button>
+      <button
+        type="button"
+        onClick={() => fileInputRef.current?.click()}
+        disabled={running || chatUploads.uploading}
+        className="flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 hover:border-emerald-400 hover:text-emerald-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+      >
+        {chatUploads.uploading ? (
+          <CircleNotch size={13} className="animate-spin" />
+        ) : (
+          <UploadSimple size={13} />
+        )}{" "}
+        {chatUploads.uploading ? "읽는 중…" : "파일 올리기"}
+      </button>
+      {pinnedDocs.map((d) => (
+        <span
+          key={d.id}
+          className="flex max-w-[280px] items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+        >
+          <span className="truncate">{d.title}</span>
+          <button
+            type="button"
+            onClick={() =>
+              setPinnedDocs((cur) => cur.filter((x) => x.id !== d.id))
+            }
+            aria-label={`${d.title} 해제`}
+          >
+            <X size={11} />
+          </button>
+        </span>
+      ))}
+      {chatUploads.uploads.map((u) => (
+        <span
+          key={u.id}
+          className="flex max-w-[280px] items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+          title="올린 파일 — 이번 정리에만 쓰입니다"
+        >
+          <UploadSimple size={11} className="shrink-0" />
+          <span className="truncate">{u.title}</span>
+          <button
+            type="button"
+            onClick={() => chatUploads.remove(u.id)}
+            aria-label={`${u.title} 해제`}
+          >
+            <X size={11} />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+  const organizePanel = (
+    <div className="flex flex-1 flex-col items-center overflow-y-auto p-6">
+      <div className="w-full max-w-2xl space-y-5 text-left text-sm">
+        <div className="text-center">
+          <ListChecks size={34} className="mx-auto text-emerald-500" />
+          <p className="mt-2 font-semibold">정리할 자료와 목차를 정해 주세요</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-zinc-500">
+            올린 자료만 근거로 쓰고, 자료에 없는 항목은 &quot;자료에
+            없음&quot;으로 표시합니다. 정리가 끝나면 채팅으로 계속 고치고
+            Word·HTML로 내려받습니다.
+          </p>
+        </div>
+        <div>
+          <p className="mb-1.5 text-xs font-bold">① 자료 (1~3개 권장)</p>
+          {materialChips}
+          <p className="mt-1.5 text-[11px] text-slate-500 dark:text-zinc-500">
+            올린 파일은 아카이브에 저장되지 않고 이번 정리에만 쓰입니다. 잠금
+            폴더의 문서는 고를 수 없습니다.
+          </p>
+        </div>
+        <div>
+          <p className="mb-1.5 text-xs font-bold">② 목차·흐름 (선택)</p>
+          <textarea
+            value={outline}
+            onChange={(e) => setOutline(e.target.value)}
+            rows={5}
+            placeholder={
+              "한 줄에 하나씩 적어 주세요. 비워 두면 자료의 흐름대로 정합니다.\n예)\n사업 개요\n추진 경과\n쟁점별 비교\n향후 일정"
+            }
+            className="w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-400 dark:border-zinc-700 dark:bg-zinc-900"
+          />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <p className="mb-1.5 text-xs font-bold">③ 정리 방식</p>
+            {[
+              [
+                "summary",
+                "요약해서 새로 쓰기",
+                "핵심만 추려 표·그래프로 재구성",
+              ],
+              [
+                "keep",
+                "자료 문장 살려 배치하기",
+                "원문 표현·수치를 그대로 옮겨 목차에 맞게 배치",
+              ],
+            ].map(([value, label, hint]) => (
+              <label
+                key={value}
+                className={`mb-1.5 flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+                  format === value
+                    ? "border-emerald-400 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30"
+                    : "border-slate-200 dark:border-zinc-800"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="organize-style"
+                  checked={format === value}
+                  onChange={() => setFormat(value)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold">{label}</span>
+                  <span className="block text-[11px] text-slate-500 dark:text-zinc-500">
+                    {hint}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div>
+            <p className="mb-1.5 text-xs font-bold">④ 외부 자료</p>
+            <label
+              className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+                external
+                  ? "border-emerald-400 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30"
+                  : "border-slate-200 dark:border-zinc-800"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={external}
+                onChange={(e) => setExternal(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-semibold">외부 자료로 보강하기</span>
+                <span className="block text-[11px] text-slate-500 dark:text-zinc-500">
+                  자료에 없거나 부족한 항목만 통계청·한국은행·법령·공정위·기사로
+                  채우고, 출처 번호로 자료와 구분합니다.
+                </span>
+              </span>
+            </label>
+          </div>
+        </div>
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={startOrganize}
+            disabled={running || materialCount === 0}
+            className="rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+          >
+            {materialCount === 0 ? "자료를 먼저 넣어 주세요" : "정리하기"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   const historyPanel = (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -660,10 +886,22 @@ export default function AnalysisReport() {
             >
               <SidebarSimple size={15} />
             </button>
-            <ChartBar size={20} weight="bold" className="text-sky-600" />
-            <h1 className="text-base font-bold">분석보고서 tool</h1>
+            {organize ? (
+              <ListChecks
+                size={20}
+                weight="bold"
+                className="text-emerald-600"
+              />
+            ) : (
+              <ChartBar size={20} weight="bold" className="text-sky-600" />
+            )}
+            <h1 className="text-base font-bold">
+              {organize ? "자료 정리하기" : "분석보고서 tool"}
+            </h1>
             <span className="text-xs text-slate-500 dark:text-zinc-500">
-              질문하면 1차 안이 만들어지고, 채팅으로 계속 고칩니다
+              {organize
+                ? "자료를 넣고 목차를 정하면 그 흐름대로 표·그래프 중심으로 정리합니다"
+                : "질문하면 1차 안이 만들어지고, 채팅으로 계속 고칩니다"}
             </span>
             {sidebarHidden && (
               <div className="ml-auto flex items-center gap-1.5">
@@ -779,6 +1017,13 @@ export default function AnalysisReport() {
                   className={`min-h-0 w-full flex-1 bg-white ${dragging ? "pointer-events-none" : ""}`}
                 />
               </>
+            ) : organize && messages.length === 0 ? (
+              organizePanel
+            ) : organize ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-slate-500 dark:text-zinc-500">
+                <ListChecks size={36} className="text-emerald-500" />
+                <p>자료를 읽고 목차에 맞게 정리하는 중입니다.</p>
+              </div>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-slate-500 dark:text-zinc-500">
                 <ChartBar size={36} className="text-sky-500" />
@@ -963,6 +1208,19 @@ export default function AnalysisReport() {
                     e.target.value = "";
                   }}
                 />
+                {organize && (
+                  <label
+                    className="flex cursor-pointer items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                    title="켜면 다음 요청부터 자료에 없는 부분을 통계·법령·기사로 보강합니다"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={external}
+                      onChange={(e) => setExternal(e.target.checked)}
+                    />
+                    외부 자료 보강
+                  </label>
+                )}
                 {pinnedDocs.map((d) => (
                   <span
                     key={d.id}
@@ -1028,8 +1286,12 @@ export default function AnalysisReport() {
                   rows={2}
                   placeholder={
                     report
-                      ? "고치고 싶은 부분을 말해 주세요 (예: 선택지를 1안/2안으로 나눠 줘)"
-                      : "이슈를 물어보세요 (예: 최근 편의점 업계 규제 동향과 우리 영향을 알려줘)"
+                      ? organize
+                        ? "고치고 싶은 부분을 말해 주세요 (예: 3번 항목을 표로 더 자세히 정리해 줘)"
+                        : "고치고 싶은 부분을 말해 주세요 (예: 선택지를 1안/2안으로 나눠 줘)"
+                      : organize
+                        ? "정리할 때 더 신경 쓸 점이 있으면 적어 주세요 (선택)"
+                        : "이슈를 물어보세요 (예: 최근 편의점 업계 규제 동향과 우리 영향을 알려줘)"
                   }
                   className="max-h-32 min-h-[44px] flex-1 resize-none bg-transparent text-sm outline-none"
                 />

@@ -22,7 +22,10 @@ const { validWorkspaceSlug } = require("../utils/middleware/validWorkspace");
 const { getLLMProvider } = require("../utils/helpers");
 const { writeResponseChunk } = require("../utils/helpers/chat/responses");
 const { runAnalysisReport } = require("../utils/analysisReport");
-const { runChatTurn } = require("../utils/analysisReport/chat");
+const {
+  runChatTurn,
+  createOrganizeProfile,
+} = require("../utils/analysisReport/chat");
 const {
   loadPinnedDocs,
   normalizeUploadedDocs,
@@ -112,6 +115,8 @@ function analysisReportEndpoints(app) {
           uploadedDocs = [],
           statsMode = null,
           format = "free",
+          mode = "report",
+          external = false,
         } = reqBody(request);
         const workspace = response.locals.workspace;
         const LLMConnector = getLLMProvider({
@@ -135,7 +140,12 @@ function analysisReportEndpoints(app) {
               }
             : null;
         for await (const event of runChatTurn({
-          format: format === "module" ? "module" : "free",
+          ...(mode === "organize"
+            ? {
+                profile: createOrganizeProfile({ external: !!external }),
+                format: format === "keep" ? "keep" : "summary",
+              }
+            : { format: format === "module" ? "module" : "free" }),
           statsMode: stats,
           pinned: [...pinnedResult.docs, ...uploaded],
           workspace,
@@ -210,6 +220,7 @@ function analysisReportEndpoints(app) {
                       ? j.messages.filter((m) => m.role === "user").length
                       : 0,
                     hasReport: !!j.markdown,
+                    mode: j.mode === "organize" ? "organize" : "report",
                   };
                 } catch {
                   return null;
@@ -279,6 +290,11 @@ function analysisReportEndpoints(app) {
             b.evidence && typeof b.evidence === "object" ? b.evidence : {},
           versions: Array.isArray(b.versions) ? b.versions.slice(-30) : [],
           draftId: b.draftId ? String(b.draftId).slice(0, 60) : undefined,
+          mode: b.mode === "organize" ? "organize" : "report",
+          format: ["module", "free", "summary", "keep"].includes(b.format)
+            ? b.format
+            : undefined,
+          external: b.external ? true : undefined,
           updatedAt: Date.now(),
         };
         const body = JSON.stringify(session);

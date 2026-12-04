@@ -85,6 +85,15 @@ const router = createBrowserRouter([
         },
       },
       {
+        path: "/workspace/:slug/organize",
+        lazy: async () => {
+          const { default: OrganizeMaterials } = await import(
+            "@/pages/OrganizeMaterials"
+          );
+          return { element: <PrivateRoute Component={OrganizeMaterials} /> };
+        },
+      },
+      {
         path: "/workspace/:slug/analysis-report",
         lazy: async () => {
           const { default: AnalysisReport } = await import(

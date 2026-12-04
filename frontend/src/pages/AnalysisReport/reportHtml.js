@@ -264,6 +264,7 @@ export function buildReportHtml({
   title = "",
   asOf = "",
   refs = {},
+  label = "분석보고서",
 }) {
   const { text, store } = extractMath(markdown);
   let html = withSources(
@@ -306,7 +307,7 @@ export function buildReportHtml({
 <body>
 <div class="banner">내부 분석 자료 · 법무 검토 전 · 외부 공유 금지</div>
 <header class="hero"><div class="wrap">
-  <div class="meta">NEXUS 분석보고서${asOf ? ` · 기준 ${esc(asOf)}` : ""}</div>
+  <div class="meta">NEXUS ${esc(label)}${asOf ? ` · 기준 ${esc(asOf)}` : ""}</div>
   <h1 id="report-title">${esc(resolvedTitle)}</h1>
 </div></header>
 <div class="wrap layout">

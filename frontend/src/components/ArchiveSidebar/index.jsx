@@ -18,6 +18,7 @@ import {
   Wrench,
   X,
   ChartBar,
+  ListChecks,
 } from "@phosphor-icons/react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Workspace from "@/models/workspace";
@@ -527,6 +528,17 @@ function WorkspaceArchiveSidebar({ slug, middleSlot = null }) {
       )}
 
       <div className="mx-4 mt-3 shrink-0 space-y-2">
+        <Link
+          to={paths.workspace.organize(slug)}
+          className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-[13px] font-semibold transition ${
+            location.pathname === paths.workspace.organize(slug)
+              ? "border-emerald-300 bg-emerald-50 text-emerald-700 light:border-emerald-300 light:bg-emerald-50 light:text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+              : "border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 light:border-slate-200 light:bg-white light:text-slate-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/30 dark:hover:text-emerald-300"
+          }`}
+        >
+          <ListChecks size={16} weight="bold" />
+          자료 정리하기
+        </Link>
         <Link
           to={paths.workspace.analysisReport(slug)}
           className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-[13px] font-semibold transition ${

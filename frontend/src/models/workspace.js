@@ -878,6 +878,8 @@ const Workspace = {
       uploadedDocs,
       statsMode,
       format,
+      mode,
+      external,
     },
     onEvent
   ) {
@@ -896,6 +898,8 @@ const Workspace = {
           uploadedDocs,
           statsMode,
           format,
+          mode,
+          external,
         }),
         headers: baseHeaders(),
         signal: ctrl.signal,
