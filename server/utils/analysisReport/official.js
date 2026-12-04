@@ -12,6 +12,7 @@ const { v4: uuidv4 } = require("uuid");
 const { fetchText, htmlToText } = require("./research");
 const { fetchBuffer } = require("./http");
 const { searchBoards } = require("./agencyBoards");
+const { hasKosisKey, collectKosis } = require("./kosis");
 
 const AGENCIES = {
   통계청: {
@@ -274,6 +275,15 @@ async function collectOfficial(
   requests = [],
   { perQuery = 3, readCount = 6, attachMax = 3 } = {}
 ) {
+  // 통계청 요청은 KOSIS 통계표(키가 있을 때)를 먼저 읽는다 — 값이 표로 들어 있어 통계 분석에 바로 쓴다.
+  const kosisItems = [];
+  if (hasKosisKey())
+    for (const r of requests
+      .filter((x) => x && x.agency === "통계청" && String(x.query || "").trim())
+      .slice(0, 2))
+      kosisItems.push(
+        ...(await collectKosis(String(r.query).trim(), { tables: 2 }))
+      );
   const batches = await Promise.all(
     requests
       .filter((r) => r && String(r.query || "").trim())
@@ -299,7 +309,7 @@ async function collectOfficial(
         ? await readResult(results[i], { attachBudget })
         : { ...results[i], date: "", body: null, attachments: [] }
     );
-  return out;
+  return [...kosisItems, ...out];
 }
 
 module.exports = {

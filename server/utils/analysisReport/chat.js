@@ -119,7 +119,7 @@ function mergeEvidence(prev = {}, news = [], internal = [], official = []) {
       body: o.body ? String(o.body).slice(0, 2500) : null,
       attachments: (o.attachments || []).slice(0, 2).map((a) => ({
         name: a.name,
-        text: String(a.text || "").slice(0, 3000),
+        text: String(a.text || "").slice(0, 6000),
       })),
     }));
   return {
@@ -452,7 +452,7 @@ const analysisProfile = {
   },
   deriveTitle: ({ current, rawTitle, request }) => {
     const topic = (current.title || rawTitle || request)
-      .replace(/\s*(분석\s*)?보고서$/, "")
+      .replace(/\s*(분석)?\s*(보고서)?\s*$/, "")
       .trim();
     return {
       topic,

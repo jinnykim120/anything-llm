@@ -10,7 +10,7 @@ import Workspace from "@/models/workspace";
 import handleChat, { ABORT_STREAM_EVENT } from "@/utils/chat";
 import { isMobile } from "react-device-detect";
 import { SidebarMobileHeader } from "../../Sidebar";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { v4 } from "uuid";
 import handleSocketResponse, {
   websocketURI,
@@ -121,8 +121,54 @@ export default function ChatContainer({
   }, []);
 
   useEffect(() => {
-    setDraftSource(null);
+    // 기록에서 다시 연 보고서는, 같은 대화로 들어온 경우에는 닫지 않는다
+    // (대화 주소가 뒤늦게 확정되면서 이 효과가 한 번 더 도는 경우가 있다).
+    setDraftSource((current) =>
+      current?.restoreRecord &&
+      current.restoreRecord.threadSlug === activeThreadSlug
+        ? current
+        : null
+    );
   }, [workspace?.slug, activeThreadSlug]);
+
+  // [보고서 기록] 왼쪽 기록에서 "?draft=<id>" 링크로 들어오면, 저장된 보고서를 그 자리에서 다시 연다.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const draftParam = searchParams.get("draft");
+  // 주소의 ?draft 는 보고서를 닫을 때 지운다 — 대화 화면이 다시 그려져도(스레드가 뒤늦게 확정되는 경우)
+  // 주소를 보고 보고서를 다시 열 수 있다.
+  const clearDraftParam = useCallback(
+    () =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("draft");
+          return next;
+        },
+        { replace: true }
+      ),
+    [setSearchParams]
+  );
+  useEffect(() => {
+    if (!draftParam || !workspace?.slug) return undefined;
+    let cancelled = false;
+    (async () => {
+      const record = await Workspace.draftRecords.get(
+        workspace.slug,
+        draftParam
+      );
+      if (cancelled) return;
+      if (record)
+        setDraftSource({
+          message: record.sourceText || "",
+          sources: [],
+          restoreRecord: { ...record, id: draftParam },
+        });
+      else clearDraftParam();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [draftParam, workspace?.slug]);
 
   /**
    * Keep chat history bottom-padding in sync with the prompt input's
@@ -725,12 +771,21 @@ export default function ChatContainer({
             </div>
             {isArchive && draftSource && (
               <DraftPanel
+                key={draftSource.restoreRecord?.id || "new"}
                 source={draftSource}
                 workspace={workspace}
+                threadSlug={activeThreadSlug}
                 threadMessages={chatHistory
                   .filter((m) => !m.pending && m.content)
-                  .map((m) => ({ role: m.role, text: String(m.content) }))}
-                onClose={() => setDraftSource(null)}
+                  .map((m) => ({
+                    role: m.role,
+                    text: String(m.content),
+                    sources: m.sources,
+                  }))}
+                onClose={() => {
+                  setDraftSource(null);
+                  if (draftParam) clearDraftParam();
+                }}
               />
             )}
             {isArchive && showExtractData && (

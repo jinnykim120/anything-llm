@@ -785,6 +785,56 @@ const Workspace = {
     });
     return { controller: ctrl, done: run };
   },
+  // [문서 초안 기록] 채팅 답변으로 만든 보고서를 그 대화와 연결해 보관한다 (브라우저별).
+  draftRecords: {
+    list: async (slug) => {
+      try {
+        const res = await fetch(`${API_BASE}/workspace/${slug}/draft-records`, {
+          headers: baseHeaders(),
+        });
+        return (await res.json())?.records || [];
+      } catch {
+        return [];
+      }
+    },
+    get: async (slug, id) => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/workspace/${slug}/draft-records/${id}`,
+          { headers: baseHeaders() }
+        );
+        return (await res.json())?.record || null;
+      } catch {
+        return null;
+      }
+    },
+    save: async (slug, id, record) => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/workspace/${slug}/draft-records/${id}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(record),
+            headers: baseHeaders(),
+          }
+        );
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    remove: async (slug, id) => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/workspace/${slug}/draft-records/${id}`,
+          { method: "DELETE", headers: baseHeaders() }
+        );
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+  },
   // [문서 초안 — 대화로 고치기] 만들어진 초안을 채팅으로 이어서 고친다 (SSE).
   // 채팅 전체와 사내 자료 검색(자료 범위가 허용하면 외부 검색)을 근거로 관련된 절만 다시 쓴다.
   draftChat: function (slug, payload, onEvent) {

@@ -285,6 +285,36 @@ function WorkspaceArchiveSidebar({ slug, middleSlot = null }) {
     }
   }
 
+  // [보고서 기록] 질문(스레드)마다 그 대화로 만든 보고서 목록
+  const [draftRecords, setDraftRecords] = useState([]);
+  const draftRecordsByThread = useMemo(() => {
+    const map = {};
+    for (const r of draftRecords)
+      if (r.threadSlug) (map[r.threadSlug] ||= []).push(r);
+    return map;
+  }, [draftRecords]);
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const list = await Workspace.draftRecords.list(slug);
+      if (!cancelled) setDraftRecords(list);
+    };
+    load();
+    window.addEventListener("archive-draft-records-changed", load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("archive-draft-records-changed", load);
+    };
+  }, [slug]);
+  async function removeDraftRecord(id) {
+    if (
+      !window.confirm("이 보고서 기록을 지울까요? 대화 기록은 그대로 남습니다.")
+    )
+      return;
+    await Workspace.draftRecords.remove(slug, id);
+    setDraftRecords((prev) => prev.filter((r) => r.id !== id));
+  }
+
   const workspaceName = "추출 아카이브 범위";
   const isDocRegen = location.pathname === paths.workspace.docRegen(slug);
 
@@ -420,6 +450,35 @@ function WorkspaceArchiveSidebar({ slug, middleSlot = null }) {
                           기록
                         </p>
                       </Link>
+                      {/* 이 질문에서 만들어진 보고서 — 다른 일을 하다가도 여기서 다시 연다 */}
+                      {(draftRecordsByThread[thread.slug] || []).length > 0 && (
+                        <div className="-mt-1 space-y-0.5 px-3 pb-2 pr-9">
+                          {draftRecordsByThread[thread.slug].map((record) => (
+                            <div
+                              key={record.id}
+                              className="group/rec flex items-center gap-1"
+                            >
+                              <Link
+                                to={`${href}?draft=${record.id}`}
+                                title={`${record.title} — 눌러서 이어서 보기`}
+                                className="flex min-w-0 flex-1 items-center gap-1 text-[10px] text-sky-700 hover:underline dark:text-sky-400"
+                              >
+                                <FileText size={10} className="shrink-0" />
+                                <span className="truncate">{record.title}</span>
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => removeDraftRecord(record.id)}
+                                title="이 보고서 기록 지우기"
+                                aria-label={`${record.title} 기록 지우기`}
+                                className="shrink-0 text-slate-400 opacity-0 hover:text-red-500 group-hover/rec:opacity-100"
+                              >
+                                <X size={10} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={(event) => {

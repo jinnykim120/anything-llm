@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   ArrowLeft,
@@ -65,6 +65,79 @@ function clampPanelHeight(height) {
   return Math.min(Math.max(height, MIN_PANEL_HEIGHT), max);
 }
 
+const PRIOR_TURN_CHARS = 3500; // 앞선 답변 하나에서 읽는 글자 수
+const MAX_SOURCE_CHARS = 30000;
+
+/**
+ * 보고서의 근거로 쓸 내용을 만든다. 마지막 답변만이 아니라 앞선 질문·답변도 함께 넣는다
+ * (보고서는 대화 전체의 결론인 경우가 많다). 마지막 답변은 잘라 내지 않는다.
+ * @param {{message:string, sources:Array}} source 마지막 답변
+ * @param {Array<{role:string,text:string,sources?:Array}>} thread 그 답변까지의 대화
+ */
+export function buildDraftSource(source, thread = [], includePrior = true) {
+  // 기록에서 다시 연 보고서는 이미 합쳐진 근거를 그대로 쓴다.
+  if (source.restoreRecord)
+    return { message: source.message, sources: [], priorCount: 0 };
+  const turns = (Array.isArray(thread) ? thread : []).filter((m) => m?.text);
+  const priorUserCount = turns.filter((m) => m.role === "user").length - 1;
+  if (!includePrior || priorUserCount < 1)
+    return {
+      message: source.message,
+      sources: source.sources || [],
+      priorCount: 0,
+    };
+
+  // 마지막 답변(= source.message)과 그 질문 바로 앞까지가 "앞선 대화"
+  let end = turns.length;
+  for (let i = turns.length - 1; i >= 0; i--)
+    if (turns[i].role === "assistant" && turns[i].text === source.message) {
+      end = i;
+      break;
+    }
+  const upToAnswer = turns.slice(0, end + 1);
+  const lastUserIdx = upToAnswer.map((m) => m.role).lastIndexOf("user");
+  const prior = upToAnswer.slice(0, lastUserIdx);
+  const lines = [];
+  let n = 0;
+  for (const m of prior) {
+    if (m.role === "user") {
+      n += 1;
+      lines.push(`[질문 ${n}] ${m.text}`);
+    } else lines.push(`[답변 ${n}] ${m.text.slice(0, PRIOR_TURN_CHARS)}`);
+  }
+  const lastQuestion = upToAnswer[lastUserIdx]?.text || "";
+  const message = [
+    "아래는 한 대화의 앞선 질문·답변과 마지막 질문·답변이다. 보고서는 대화 전체를 근거로 쓰고, 마지막 답변을 중심에 둔다.",
+    lines.join("\n\n"),
+    `[마지막 질문] ${lastQuestion}`,
+    `[마지막 답변 — 보고서의 중심]\n${source.message}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, MAX_SOURCE_CHARS);
+
+  // 앞선 답변들의 출처도 함께 (같은 문서는 한 번만)
+  const seen = new Set();
+  const sources = [];
+  for (const s of [
+    ...prior.flatMap((m) => m.sources || []),
+    ...(source.sources || []),
+  ]) {
+    const key =
+      s?.doc_id || s?.id || s?.title || JSON.stringify(s).slice(0, 80);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    sources.push(s);
+  }
+  return { message, sources: sources.slice(0, 60), priorCount: n };
+}
+
+const newRecordId = () => {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+};
+
 export default function DraftPanel({
   source,
   workspace,
@@ -77,6 +150,8 @@ export default function DraftPanel({
   stacked = false,
   // [문서 초안 — 대화로 고치기] 이 초안을 만들게 된 채팅 대화 전체 [{role, text}]
   threadMessages = [],
+  // 이 초안이 만들어진 대화(스레드) — 기록 목록에서 이 보고서로 다시 돌아오는 데 쓴다.
+  threadSlug = null,
 }) {
   // [auto-docu PPT 생성 Phase 1] 무엇을 만들지부터 고른다 — "doc"(기존 문서
   // 초안 흐름) | "ppt"(새 PPT 흐름). null이면 아직 선택 전(0단계).
@@ -86,6 +161,19 @@ export default function DraftPanel({
   const [instructions, setInstructions] = useState("");
   const [generating, setGenerating] = useState(false);
   const [draft, setDraft] = useState(null); // { markdown, title, designed }
+  // [대화 전체를 근거로] 마지막 답변만이 아니라 앞선 질문·답변도 함께 근거로 쓴다 (끌 수 있음).
+  const [includePrior, setIncludePrior] = useState(true);
+  const effectiveSource = useMemo(
+    () => buildDraftSource(source, threadMessages, includePrior),
+    [source, threadMessages, includePrior]
+  );
+  const priorAvailable = useMemo(
+    () => buildDraftSource(source, threadMessages, true).priorCount,
+    [source, threadMessages]
+  );
+  // [보고서 기록] 만들어진 보고서를 그 대화와 연결해 보관한다 — 왼쪽 기록에서 다시 열 수 있다.
+  const recordIdRef = useRef(source.restoreRecord?.id || newRecordId());
+  const restoredRef = useRef(false);
   const [editing, setEditing] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
@@ -174,6 +262,47 @@ export default function DraftPanel({
   const displayTitle = draft
     ? extractDraftTitle(draft.markdown, draft.title)
     : "";
+
+  // [보고서 기록] 기록에서 다시 연 경우: 저장된 보고서를 그대로 열어 이어서 고칠 수 있게 한다.
+  useEffect(() => {
+    const r = source.restoreRecord;
+    if (!r || restoredRef.current) return;
+    restoredRef.current = true;
+    setOutputFormat("doc");
+    setDataScope(r.dataScope);
+    setReportType(r.reportType);
+    setDraft({
+      markdown: r.markdown,
+      title: r.title,
+      designed: r.designed !== false,
+    });
+  }, []);
+
+  // [보고서 기록] 만들어지거나 고쳐진 보고서를 그 대화와 연결해 저장한다 (왼쪽 기록 목록에 나타남).
+  useEffect(() => {
+    if (!draft?.markdown || outputFormat !== "doc") return undefined;
+    if (restoredRef.current) {
+      restoredRef.current = false; // 방금 불러온 내용은 다시 저장하지 않는다
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      const ok = await Workspace.draftRecords.save(
+        workspace.slug,
+        recordIdRef.current,
+        {
+          title: displayTitle || "보고서",
+          threadSlug,
+          markdown: draft.markdown,
+          dataScope,
+          reportType,
+          designed: draft.designed !== false,
+          sourceText: effectiveSource.message,
+        }
+      );
+      if (ok) window.dispatchEvent(new Event("archive-draft-records-changed"));
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [draft?.markdown]);
   // [auto-docu 화면 편집 Phase 3a] 블록별 data-block-id + 원본 마크다운 위치
   // — 클릭한 블록만 스코프 잡아 대화로 수정하는 데 쓴다.
   const previewData = useMemo(() => {
@@ -205,8 +334,8 @@ export default function DraftPanel({
     setDraft(null);
     setEditing(false);
     const res = await Workspace.generateDraft(workspace.slug, {
-      sourceText: source.message,
-      citations: source.sources || [],
+      sourceText: effectiveSource.message,
+      citations: effectiveSource.sources || [],
       dataScope,
       reportType,
       instructions: instructions.trim(),
@@ -304,7 +433,7 @@ export default function DraftPanel({
     const res = await Workspace.runStatsAnalysis(workspace.slug, {
       instruction: statsInstruction.trim(),
       method: statsMethod,
-      sourceText: source.message,
+      sourceText: effectiveSource.message,
       uploadedData: statsUploadedData,
       archiveDocIds: statsArchiveDocs.map((d) => d.id),
     });
@@ -340,7 +469,7 @@ export default function DraftPanel({
     const res = await Workspace.runStatsAnalysis(workspace.slug, {
       instruction: blockInstruction.trim(),
       method: blockStatsMethod,
-      sourceText: source.message,
+      sourceText: effectiveSource.message,
       surroundingContext: draft.markdown.slice(0, 1500),
     });
     setRevisingBlock(false);
@@ -412,7 +541,7 @@ export default function DraftPanel({
   function archiveSourceDocIds() {
     return [
       ...new Set([
-        ...(source.sources || []).map((s) => s.doc_id).filter(Boolean),
+        ...(effectiveSource.sources || []).map((s) => s.doc_id).filter(Boolean),
         ...extraArchiveDocs.map((d) => d.id),
       ]),
     ];
@@ -438,7 +567,9 @@ export default function DraftPanel({
     // [auto-docu 문서 연계성 학습] 이 답변이 여러 문서를 같이 인용했고,
     // 지금 실제로 결과물 다운로드까지 이어졌다 — "검증된 연계"로 기록한다.
     const citedDocIds = [
-      ...new Set((source.sources || []).map((s) => s.doc_id).filter(Boolean)),
+      ...new Set(
+        (effectiveSource.sources || []).map((s) => s.doc_id).filter(Boolean)
+      ),
     ];
     if (citedDocIds.length > 1)
       Workspace.recordValidatedAffinity(workspace.slug, {
@@ -499,8 +630,8 @@ export default function DraftPanel({
     setGeneratingPpt(true);
     setPptDraft(null);
     const res = await Workspace.generatePptDraft(workspace.slug, {
-      sourceText: pptSourceOverride || source.message,
-      citations: pptSourceOverride ? [] : source.sources || [],
+      sourceText: pptSourceOverride || effectiveSource.message,
+      citations: pptSourceOverride ? [] : effectiveSource.sources || [],
       purpose: pptPurpose,
       slideCount,
       instructions: pptInstructions.trim(),
@@ -938,6 +1069,23 @@ export default function DraftPanel({
               >
                 <ArrowLeft size={12} /> 문서 유형 다시 선택
               </button>
+              {priorAvailable > 0 && (
+                <label className="flex w-fit cursor-pointer items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300">
+                  <input
+                    type="checkbox"
+                    checked={includePrior}
+                    onChange={(e) => setIncludePrior(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <b>앞선 질문·답변 {priorAvailable}개도 근거에 포함</b>
+                    <span className="block text-[11px] opacity-80">
+                      마지막 답변만이 아니라 이 대화에서 나눈 내용 전체를 반영해
+                      보고서를 만듭니다. 마지막 답변이 중심입니다.
+                    </span>
+                  </span>
+                </label>
+              )}
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">
                   추가 요청 사항 (선택)
@@ -1128,7 +1276,7 @@ export default function DraftPanel({
                     dataScope,
                     reportType,
                     threadMessages,
-                    sourceText: source.message,
+                    sourceText: effectiveSource.message,
                   },
                   onEvent
                 )
@@ -1222,6 +1370,23 @@ export default function DraftPanel({
                   있습니다.
                 </span>
               </label>
+              {priorAvailable > 0 && (
+                <label className="flex w-fit cursor-pointer items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300">
+                  <input
+                    type="checkbox"
+                    checked={includePrior}
+                    onChange={(e) => setIncludePrior(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <b>앞선 질문·답변 {priorAvailable}개도 근거에 포함</b>
+                    <span className="block text-[11px] opacity-80">
+                      마지막 답변만이 아니라 이 대화에서 나눈 내용 전체를 반영해
+                      보고서를 만듭니다. 마지막 답변이 중심입니다.
+                    </span>
+                  </span>
+                </label>
+              )}
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">
                   추가 요청 사항 (선택)
