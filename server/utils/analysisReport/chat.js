@@ -832,7 +832,7 @@ async function* runChatTurn({
     !!p &&
     ((Array.isArray(p.edits) && p.edits.length > 0) ||
       !!p.stats?.needed ||
-      (sections.length > 0 && !!String(p.reply || "").trim()));
+      !!String(p.reply || "").trim());
   let plan = extractJson(
     await complete(LLMConnector, planSystemText, planUser, 0.1)
   );
