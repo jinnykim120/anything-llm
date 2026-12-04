@@ -248,17 +248,22 @@ function evidenceFor(kind, evidence) {
 
 // ------------------------------------------------------------------ LLM 호출
 function extractJson(text = "") {
-  const t = String(text);
-  const fenced = t.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const src = fenced ? fenced[1] : t;
-  const start = src.indexOf("{");
-  const end = src.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(src.slice(start, end + 1));
-  } catch {
-    return null;
-  }
+  const t = String(text).trim();
+  const attempt = (src) => {
+    const start = src.indexOf("{");
+    const end = src.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    try {
+      return JSON.parse(src.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  };
+  // 값 안에 ```chart 같은 문구가 들어 있을 수 있어, 코드 블록 정규식보다 전체 파싱을 먼저 한다.
+  const whole = attempt(t);
+  if (whole) return whole;
+  const fenced = t.match(/^```(?:json)?\s*([\s\S]*?)\s*```\s*$/);
+  return fenced ? attempt(fenced[1]) : null;
 }
 
 async function complete(LLMConnector, system, user, temperature = 0.2) {

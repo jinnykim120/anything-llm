@@ -370,3 +370,17 @@ describe("runChatTurn with user-pinned internal documents", () => {
     expect(done.evidence.pinned).toHaveLength(1);
   });
 });
+
+describe("extractJson", () => {
+  const { extractJson } = require("../../../utils/analysisReport/chat");
+  it("parses JSON whose values contain a code fence marker", () => {
+    const text = JSON.stringify({
+      reply: "ok",
+      edits: [{ heading: "a", instruction: "그래프(```chart)로 쓸 것" }],
+    });
+    expect(extractJson(text).edits).toHaveLength(1);
+  });
+  it("parses JSON wrapped in a code fence", () => {
+    expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
+  });
+});
