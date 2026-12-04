@@ -58,7 +58,11 @@ const when = (ms) => {
 };
 const TOOL_BTN =
   "flex items-center gap-1 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold disabled:opacity-50 dark:border-zinc-700";
-const FIRST_HINTS = ["GS리테일 장애인 접근권 이슈 상황을 알려줘"];
+const FIRST_HINTS = [
+  "최근 편의점 업계 규제 동향과 우리 영향을 알려줘",
+  "개인정보 보호 관련 법·판례 흐름을 정리해줘",
+  "소비·물가 지표로 본 유통업 환경을 분석해줘",
+];
 const FOLLOW_UP_HINTS = [
   "관련 법령과 판례를 더 찾아서 보강해 줘",
   "선택지를 1안/2안으로 나눠서 비교해 줘",
@@ -1025,7 +1029,7 @@ export default function AnalysisReport() {
                   placeholder={
                     report
                       ? "고치고 싶은 부분을 말해 주세요 (예: 선택지를 1안/2안으로 나눠 줘)"
-                      : "이슈를 물어보세요 (예: GS리테일 장애인 접근권 이슈 상황을 알려줘)"
+                      : "이슈를 물어보세요 (예: 최근 편의점 업계 규제 동향과 우리 영향을 알려줘)"
                   }
                   className="max-h-32 min-h-[44px] flex-1 resize-none bg-transparent text-sm outline-none"
                 />
